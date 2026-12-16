@@ -8,5 +8,6 @@ Seule la dernière version de la branche `main` est suivie.
 
 ## Ce qui est contrôlé
 
-À chaque changement, puis chaque lundi : bibliothèques, image Docker, code (CodeQL) et workflows. Le
-détail est dans [`.github/workflows/securite.yml`](.github/workflows/securite.yml).
+À chaque changement, puis chaque semaine : bibliothèques, image Docker et workflows, par
+[`.github/workflows/securite.yml`](.github/workflows/securite.yml), et le code, par l'analyse CodeQL de
+GitHub.

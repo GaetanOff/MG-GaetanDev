@@ -15,6 +15,8 @@ COPY backend/mgc ./mgc
 RUN uv sync --frozen --no-dev --no-editable
 
 FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+# Les correctifs de Debian paraissent avant que l'image officielle soit reconstruite avec eux.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --no-create-home mgc
 COPY --from=api /venv /venv
 COPY --from=interface /src/dist /srv/web
