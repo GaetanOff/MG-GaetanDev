@@ -89,12 +89,22 @@ jobs:
       - run: npm run build
 
   parcours:
-    name: Parcours complets
-    needs: [api, interface]
+    name: Parcours (${{ matrix.nom }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      # Les parcours se partagent une voiture simulée : ils se suivent. Chaque machine a la sienne,
+      # ce qui permet de les répartir. WebKit est le moteur de Safari.
+      matrix:
+        include:
+          - { nom: iPhone 1, projet: iphone-safari, part: 1/2, navigateur: webkit }
+          - { nom: iPhone 2, projet: iphone-safari, part: 2/2, navigateur: webkit }
+          - { nom: Chrome 1, projet: desktop-chrome, part: 1/2, navigateur: chromium }
+          - { nom: Chrome 2, projet: desktop-chrome, part: 2/2, navigateur: chromium }
+          - { nom: voiture réelle simulée, projet: live-simule, part: 1/1, navigateur: webkit }
     services: *base
     defaults:
       run:
@@ -126,13 +136,17 @@ jobs:
         working-directory: backend
       - run: npm ci --no-fund --no-audit
       - run: npm run build
-      # WebKit est le moteur de Safari : les essais iPhone tournent donc sur le vrai.
-      - run: npx playwright install --with-deps chromium webkit
-      - run: npm run e2e
+      - run: npx playwright install --with-deps "$NAVIGATEUR"
+        env:
+          NAVIGATEUR: ${{ matrix.navigateur }}
+      - run: npm run e2e -- --project="$PROJET" --shard="$PART"
+        env:
+          PROJET: ${{ matrix.projet }}
+          PART: ${{ matrix.part }}
       - name: Garder les traces d'un échec
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: traces-playwright
+          name: traces-${{ strategy.job-index }}
           path: frontend/test-results
           retention-days: 7
