@@ -52,6 +52,17 @@ def test_server_time_is_central_european() -> None:
     assert message.sent_at == datetime(2024, 1, 21, 16, 42, 14, tzinfo=UTC)
 
 
+@pytest.mark.parametrize("now_utc", ["00:21", "01:21"])
+def test_repeated_hour_in_october(now_utc: str) -> None:
+    """2 h 20 existe deux fois le 25 octobre 2026 : un démarrage récent doit rester récent."""
+    now = datetime.fromisoformat(f"2026-10-25T{now_utc}:00+00:00")
+    message = to_message(
+        MessageEntity(messageId=1, messageType="323", messageTime="25-10-2026 02:20:00"), now=now
+    )
+    assert message is not None
+    assert now - message.sent_at == timedelta(minutes=1)
+
+
 def test_unknown_types_are_alerts_not_dropped() -> None:
     message = to_message(
         MessageEntity(messageId="x", messageType="801", title="Electric power steering warning"),

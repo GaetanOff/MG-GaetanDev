@@ -226,7 +226,7 @@ def to_message(message: MessageEntity, *, now: datetime) -> VehicleMessage | Non
     sent_at = message.create_time_utc
     if sent_at is None and message.message_time_or_none is not None:
         # Les serveurs européens datent les messages en heure d'Europe centrale, sans le préciser.
-        sent_at = message.message_time_or_none.replace(tzinfo=_SERVER_TZ).astimezone(UTC)
+        sent_at = _server_time(message.message_time_or_none, now)
     is_start = message.messageType == _MESSAGE_VEHICLE_START
     return VehicleMessage(
         id=str(message.messageId)[:64],
@@ -234,6 +234,14 @@ def to_message(message: MessageEntity, *, now: datetime) -> VehicleMessage | Non
         title=(message.title or "Message sans titre").strip()[:200],
         sent_at=min(sent_at or now, now),
     )
+
+
+def _server_time(naive: datetime, now: datetime) -> datetime:
+    """Au passage à l'heure d'hiver, une heure existe deux fois : la plus récente déjà passée."""
+    winter = naive.replace(tzinfo=_SERVER_TZ, fold=1).astimezone(UTC)
+    if winter <= now + _CLOCK_SKEW:
+        return winter
+    return naive.replace(tzinfo=_SERVER_TZ, fold=0).astimezone(UTC)
 
 
 def to_alarm_switches(switches: list[AlarmSwitch]) -> AlarmSwitches:
