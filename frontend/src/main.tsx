@@ -20,7 +20,12 @@ createRoot(root).render(
         theme="dark"
         position="top-center"
         offset="calc(env(safe-area-inset-top, 0px) + 4rem)"
-        mobileOffset="calc(env(safe-area-inset-top, 0px) + 4rem)"
+        // Côté par côté : une valeur seule s'appliquerait aussi à gauche et à droite.
+        mobileOffset={{
+          top: 'calc(var(--safe-top) + 4rem)',
+          left: 'max(1.25rem, var(--safe-left))',
+          right: 'max(1.25rem, var(--safe-right))',
+        }}
         toastOptions={{
           style: {
             background: 'var(--color-raised)',

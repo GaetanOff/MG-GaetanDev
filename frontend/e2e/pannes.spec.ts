@@ -129,6 +129,19 @@ test('actualiser relit la voiture, sans message d’erreur', async ({ page }) =>
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
 })
 
+test('un message occupe la largeur du téléphone, même sous l’encoche', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'mise en page du téléphone')
+  await page.evaluate(() => document.documentElement.style.setProperty('--safe-top', '59px'))
+  await page.route('**/api/vehicle/refresh', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<html>maintenance</html>' }),
+  )
+  await page.getByRole('button', { name: 'Actualiser' }).click()
+  const message = page.locator('[data-sonner-toast]')
+  await expect(message).toContainText('Réponse illisible')
+  const width = page.viewportSize()?.width ?? 0
+  await expect.poll(async () => (await message.boundingBox())?.width).toBe(width - 40)
+})
+
 test('un fichier absent du serveur n’emporte pas toute l’application', async ({ page }) => {
   await page.route(/assets\/(location-map|stats)-.*\.js/, (route) =>
     route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }),
