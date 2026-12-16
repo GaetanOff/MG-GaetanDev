@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime
-from urllib.parse import urlsplit
 
+import requests
 from pywebpush import WebPushException, webpush
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from urllib3.exceptions import LocationParseError
+from urllib3.util import parse_url
 
 from mgc.core.config import Settings
 from mgc.core.db import SessionFactory
@@ -25,20 +28,31 @@ _PUSH_HOSTS = (
     "updates.push.services.mozilla.com",
 )
 _PUSH_SUFFIXES = (".push.apple.com", ".push.services.mozilla.com", ".notify.windows.com")
+_PLAIN_HOST = re.compile(r"[a-z0-9.-]+")
 _PUSH_TTL_SECONDS = 6 * 3600
 
 
 def is_allowed_push_endpoint(endpoint: str) -> bool:
     """Empêche de faire appeler une adresse quelconque par le serveur."""
     try:
-        parts = urlsplit(endpoint)
-        port = parts.port
-    except ValueError:
+        # Le même analyseur que pour l'envoi : deux lectures différentes ouvriraient une brèche.
+        parts = parse_url(endpoint)
+    except LocationParseError:
         return False
-    host = (parts.hostname or "").lower()
-    if parts.scheme != "https" or port not in (None, 443) or parts.username:
+    host = (parts.host or "").lower()
+    if parts.scheme != "https" or parts.port not in (None, 443) or parts.auth:
+        return False
+    # Antislash, espace ou caractère encodé : l'adresse n'est pas celle qu'elle paraît.
+    if not _PLAIN_HOST.fullmatch(host) or not endpoint.lower().startswith(f"https://{host}"):
         return False
     return host in _PUSH_HOSTS or host.endswith(_PUSH_SUFFIXES)
+
+
+class _NoRedirect(requests.Session):
+    """Un service push ne redirige pas. Suivre une redirection mènerait n'importe où."""
+
+    def get_redirect_target(self, resp: requests.Response) -> None:
+        return None
 
 
 class Notifier:
@@ -97,6 +111,9 @@ class Notifier:
             expired = []
             accepted = 0
             for subscription in subscriptions:
+                if not is_allowed_push_endpoint(subscription.endpoint):
+                    expired.append(subscription.id)
+                    continue
                 status = await asyncio.to_thread(self._send, subscription, payload, urgent)
                 if status in (404, 410):
                     expired.append(subscription.id)
@@ -126,6 +143,7 @@ class Notifier:
                 ttl=_PUSH_TTL_SECONDS,
                 headers={"Urgency": "high" if urgent else "normal"},
                 timeout=10,
+                requests_session=_NoRedirect(),
             )
             return int(response.status_code)
         except WebPushException as exc:

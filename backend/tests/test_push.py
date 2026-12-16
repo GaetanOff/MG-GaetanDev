@@ -27,14 +27,21 @@ class PushService:
         self.status = 201
         self.headers: dict[str, str] = {}
         self.body = b""
+        self.location: str | None = None
+        self.paths: list[str] = []
         service = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 service.headers = {k.lower(): v for k, v in self.headers.items()}
-                service.body = self.rfile.read(int(self.headers["Content-Length"]))
+                service.body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                service.paths.append(self.path)
                 self.send_response(service.status)
+                if service.location:
+                    self.send_header("Location", service.location)
                 self.end_headers()
+
+            do_GET = do_POST
 
             def log_message(self, *_: object) -> None:
                 return None
@@ -77,6 +84,20 @@ def test_phone_can_read_the_notification(push_service: PushService, notifier: No
     assert b"Voiture" not in push_service.body
     clear = http_ece.decrypt(push_service.body, private_key=phone, auth_secret=secret)
     assert clear.decode() == "Voiture déverrouillée"
+
+
+def test_redirection_is_not_followed(push_service: PushService, notifier: Notifier) -> None:
+    phone = ec.generate_private_key(ec.SECP256R1())
+    public = phone.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    subscription = PushSubscription(
+        endpoint=push_service.url, p256dh=b64(public), auth=b64(b"0" * 16)
+    )
+    for status in (302, 307):
+        push_service.status = status
+        push_service.location = push_service.url.replace("/abonnement", "/interne")
+        push_service.paths.clear()
+        assert notifier._send(subscription, "x") == status
+        assert push_service.paths == ["/abonnement"]
 
 
 def test_expired_subscription_is_reported(push_service: PushService, notifier: Notifier) -> None:

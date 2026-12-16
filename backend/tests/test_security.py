@@ -132,6 +132,11 @@ def test_saic_client_never_logs() -> None:
         ("https://web.push.apple.com:8443/abc", False),
         ("https://user@web.push.apple.com/abc", False),
         ("https://[invalide", False),
+        ("https://127.0.0.1\\.push.apple.com/x", False),
+        ("https://127.0.0.1%2f.push.apple.com/x", False),
+        ("https://127.0.0.1#.push.apple.com/x", False),
+        ("https://127.0.0.1 .push.apple.com/x", False),
+        ("https:///web.push.apple.com/x", False),
     ],
 )
 def test_push_endpoints(endpoint: str, allowed: bool) -> None:
