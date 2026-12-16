@@ -250,6 +250,26 @@ async def test_refusals_are_definite(
     assert accepted is False
 
 
+async def test_refusal_quotes_mg(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
+    """Code 5 relevé sur MG3 : un refus certain, dont la raison doit être lisible."""
+    await provider.identify()
+    gateway.refuse_code = 5
+    gateway.refuse_message = (
+        "A restriction on your vehicle's remote functions has been detected. "
+        "Please visit a dealer. " + "x" * 400
+    )
+    with pytest.raises(CommandRejected) as caught:
+        await provider.execute(LOCK, ignore)
+    assert caught.value.outcome_unknown is False
+    assert "A restriction on your vehicle's remote functions" in caught.value.message
+    assert len(caught.value.message) <= 255, "doit tenir en base"
+
+    gateway.refuse_code = 8
+    with pytest.raises(CommandRejected, match="redémarrer la voiture") as caught:
+        await provider.execute(LOCK, ignore)
+    assert len(caught.value.message) <= 255
+
+
 async def test_heat_starts_the_fan_first(
     gateway: FakeGateway, provider: SaicVehicleProvider
 ) -> None:

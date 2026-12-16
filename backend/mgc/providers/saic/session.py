@@ -50,6 +50,7 @@ _MAX_REJECTION_PAUSE = timedelta(hours=24)
 _CODE_BUSY = 3
 _CODE_UNREACHABLE = 4
 _CODE_REJECTED = 8
+_QUOTA_HINT = "Après environ trois climatisations à distance, MG exige de redémarrer la voiture."
 
 
 @dataclass(frozen=True)
@@ -248,10 +249,17 @@ def translate(exc: SaicApiException) -> ProviderError:
     if exc.return_code == _CODE_REJECTED:
         if exc.is_vehicle_not_locked:
             return CommandRejected("La voiture doit être verrouillée pour cette commande.")
-        return CommandRejected()
+        return CommandRejected(f"La voiture a refusé la commande. {_quote(exc)} {_QUOTA_HINT}")
     if _is_network_failure(exc):
         never_sent = isinstance(exc.__cause__, httpx.ConnectError | httpx.ConnectTimeout)
         return ServiceDown(outcome_unknown=not never_sent)
-    if exc.return_code in (2, 7):
-        return CommandRejected("Le serveur MG a refusé la demande.")
-    return ServiceDown(outcome_unknown=True)
+    if _is_outage(exc):
+        return ServiceDown(outcome_unknown=True)
+    # Tout autre code vient de MG, avant toute transmission à la voiture : le refus est certain.
+    return CommandRejected(f"MG a refusé la demande. {_quote(exc)}")
+
+
+def _quote(exc: SaicApiException) -> str:
+    """Message de MG, en anglais, cité tel quel."""
+    text = " ".join(exc.saic_message.split())[:100]
+    return f"Message de MG : « {text} »."
