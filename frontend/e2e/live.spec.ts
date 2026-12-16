@@ -29,6 +29,7 @@ test('sans Turnstile, la connexion reste fermée et le dit', async ({ page }) =>
 
 // Mode réel, relié à la passerelle MG simulée de backend/tests/fake_gateway.py.
 test('du premier accès à la première commande', async ({ page }) => {
+  test.slow()
   await page.goto('/')
   await page.getByLabel('Adresse e-mail').fill('proprietaire@example.com')
   await page.getByLabel('Mot de passe').fill('mauvais-mot-de-passe')
@@ -44,7 +45,10 @@ test('du premier accès à la première commande', async ({ page }) => {
   await page.getByLabel('Adresse e-mail ou téléphone').fill('conducteur@example.com')
   await page.getByLabel('Mot de passe MG').fill('mauvais')
   await page.getByRole('button', { name: 'Relier le compte' }).click()
-  await expect(page.getByRole('alert')).toContainText('MG refuse ces identifiants')
+  // Plusieurs allers-retours chiffrés : long sur une machine chargée.
+  await expect(page.getByRole('alert')).toContainText('MG refuse ces identifiants', {
+    timeout: 30_000,
+  })
   await page.getByLabel('Mot de passe MG').fill('MotDePasse2026')
   await page.getByRole('button', { name: 'Relier le compte' }).click()
   // Connexion à MG puis lecture du véhicule : plusieurs allers-retours.
