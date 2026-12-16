@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from saic_ismart_client_ng import SaicApi
 from saic_ismart_client_ng.api.vehicle import VehicleControlResp, VinInfo
 from saic_ismart_client_ng.api.vehicle.alarm import AlarmSwitch, AlarmSwitchReq
+from saic_ismart_client_ng.api.vehicle.climate import HeatedSeat
 
 from mgc.core.crypto import sha256_hex
 from mgc.core.db import utcnow
@@ -78,6 +79,8 @@ class SaicVehicleProvider(VehicleProvider):
         self._vin: str | None = None
         self._sensors = SensorMap()
         self._only_vehicle = True
+        # Dernier état donné par la voiture elle-même.
+        self._seats: dict[HeatedSeat, bool | None] = {}
 
     @property
     def session(self) -> SessionInfo:
@@ -119,12 +122,14 @@ class SaicVehicleProvider(VehicleProvider):
         )
         if self._clock() - status.captured_at > _MAX_LIVE_AGE:
             raise VehicleUnreachable
-        return status
+        return self._remember_seats(status)
 
     async def execute(self, command: VehicleCommand, on_accepted: ProgressCallback) -> CommandReply:
         vin = await self._require_vin(user_initiated=True)
         self._session.listener.on_control_accepted = on_accepted
         try:
+            if command.type is CommandType.SEAT_HEAT:
+                return await self._heat_seats(vin, command)
             if self._needs_fan_first(command):
                 return await self._start_climate_after_fan(vin, command)
             return self._reply(await self._send(vin, command))
@@ -212,6 +217,38 @@ class SaicVehicleProvider(VehicleProvider):
                 "La ventilation tourne, mais la voiture a refusé le passage en chaud ou en froid."
             ) from exc
 
+    async def _heat_seats(self, vin: str, command: VehicleCommand) -> CommandReply:
+        """Un siège par requête : certaines MG ignorent en silence une requête pour les deux."""
+        wanted = {
+            HeatedSeat.FRONT_LEFT: bool(command.params.left),
+            HeatedSeat.FRONT_RIGHT: bool(command.params.right),
+        }
+        # Un siège déjà dans l'état voulu ne consomme pas de commande.
+        pending = [seat for seat, on in wanted.items() if self._seats.get(seat) is not on]
+        reply = CommandReply()
+        for index, seat in enumerate(pending or wanted):
+            level = _SEAT_ON_LEVEL if wanted[seat] else 0
+            try:
+                response = await self._session.call(
+                    lambda api, seat=seat, level=level: api.control_heated_seat(  # type: ignore[misc]
+                        vin, seat=seat, level=level
+                    ),
+                    user_initiated=True,
+                )
+            except ProviderError as exc:
+                # Le premier siège a déjà changé : l'état réel doit être relu.
+                exc.outcome_unknown = exc.outcome_unknown or index > 0
+                raise
+            reply = self._reply(response)
+        return reply
+
+    def _remember_seats(self, status: VehicleStatus) -> VehicleStatus:
+        self._seats = {
+            HeatedSeat.FRONT_LEFT: status.seat_heat_left,
+            HeatedSeat.FRONT_RIGHT: status.seat_heat_right,
+        }
+        return status
+
     async def _send(self, vin: str, command: VehicleCommand) -> VehicleControlResp:
         return await self._session.call(
             lambda api: _dispatch(api, vin, command), user_initiated=True
@@ -230,7 +267,7 @@ class SaicVehicleProvider(VehicleProvider):
             )
         except EmptyStatus:
             return CommandReply()
-        return CommandReply(status=status)
+        return CommandReply(status=self._remember_seats(status))
 
     async def _require_vin(self, *, user_initiated: bool) -> str:
         if self._vin is None:
@@ -281,11 +318,7 @@ async def _dispatch(api: SaicApi, vin: str, command: VehicleCommand) -> VehicleC
         case CommandType.CLIMATE_STOP:
             return await api.stop_ac(vin)
         case CommandType.SEAT_HEAT:
-            return await api.control_heated_seats(
-                vin,
-                left_side_level=_SEAT_ON_LEVEL if params.left else 0,
-                right_side_level=_SEAT_ON_LEVEL if params.right else 0,
-            )
+            raise AssertionError("envoyée siège par siège")
         case CommandType.REAR_WINDOW_HEAT:
             return await api.control_rear_window_heat(vin, enable=bool(params.on))
         case CommandType.FIND_CAR:

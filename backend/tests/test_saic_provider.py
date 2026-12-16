@@ -300,6 +300,22 @@ async def test_fan_and_defrost_are_single_commands(
     assert [c["params"][19] for c in gateway.commands] == [1, 5]
 
 
+async def test_seats_go_one_by_one(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
+    def seats(left: bool, right: bool) -> VehicleCommand:
+        params = CommandParams(left=left, right=right)
+        return VehicleCommand(type=CommandType.SEAT_HEAT, params=params)
+
+    reply = await provider.execute(seats(True, True), ignore)
+    assert reply.status is not None
+    assert matches_expectation(seats(True, True), reply.status)
+    assert [c["params"] for c in gateway.commands] == [{17: 1, 255: 0}, {18: 1, 255: 0}]
+
+    await provider.execute(seats(True, False), ignore)
+    assert len(gateway.commands) == 3, "le siège déjà chaud n'est pas redemandé"
+    assert gateway.status["frontLeftSeatHeatLevel"] == 1
+    assert gateway.status["frontRightSeatHeatLevel"] == 0
+
+
 async def test_seats_and_rear_window(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
     seats = VehicleCommand(type=CommandType.SEAT_HEAT, params=CommandParams(left=True, right=False))
     reply = await provider.execute(seats, ignore)

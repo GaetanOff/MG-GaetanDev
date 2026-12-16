@@ -358,8 +358,12 @@ class FakeGateway:
                 case "2":
                     self.status["lockStatus"] = 0
                 case "5":
-                    self.status["frontLeftSeatHeatLevel"] = params[17]
-                    self.status["frontRightSeatHeatLevel"] = params[18]
+                    # Comme sur certaines MG : deux sièges dans une requête, rien ne se passe.
+                    if not {17, 18} <= params.keys():
+                        seat = (
+                            "frontLeftSeatHeatLevel" if 17 in params else "frontRightSeatHeatLevel"
+                        )
+                        self.status[seat] = params.get(17, params.get(18))
                 case "6":
                     self.status["remoteClimateStatus"] = params[19]
                 case "32":
