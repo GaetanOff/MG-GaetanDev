@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import secrets
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from weakref import WeakKeyDictionary
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -11,12 +14,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mgc.auth.models import User, UserSession
 from mgc.core.config import Settings
 from mgc.core.crypto import sha256_hex
-from mgc.core.errors import AppError
+from mgc.core.errors import AppError, TooManyRequests
 
 MIN_PASSWORD_LENGTH = 12
 _TOUCH_INTERVAL = timedelta(minutes=10)
 
 _hasher = PasswordHasher()
+# Chaque calcul occupe un cœur et 64 Mo : deux à la fois, hors de la boucle d'événements.
+_CONCURRENT_HASHES = 2
+_MAX_WAITING = 20
+_waiting = 0
+_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
 # Vérifié quand le compte n'existe pas, pour que la réponse prenne le même temps.
 _DUMMY_HASH = _hasher.hash(secrets.token_hex(16))
 
@@ -51,12 +59,27 @@ def verify_password(password_hash: str | None, password: str) -> bool:
     return password_hash is not None
 
 
+async def _compute[T](function: Callable[..., T], *args: object) -> T:
+    """Exécute un calcul Argon2 sans figer le reste de l'application."""
+    global _waiting
+    if _waiting >= _MAX_WAITING:
+        raise TooManyRequests(5)
+    slots = _slots.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(_CONCURRENT_HASHES))
+    _waiting += 1
+    try:
+        async with slots:
+            return await asyncio.to_thread(function, *args)
+    finally:
+        _waiting -= 1
+
+
 async def authenticate(db: AsyncSession, email: str, password: str) -> User:
     user = await db.scalar(select(User).where(User.email == normalize_email(email)))
-    if not verify_password(user.password_hash if user else None, password) or user is None:
+    stored = user.password_hash if user else None
+    if not await _compute(verify_password, stored, password) or user is None:
         raise WrongCredentials
     if user.password_hash and _hasher.check_needs_rehash(user.password_hash):
-        user.password_hash = _hasher.hash(password)
+        user.password_hash = await _compute(_hasher.hash, password)
     return user
 
 
@@ -113,9 +136,9 @@ async def change_password(
     db: AsyncSession, user: User, session: UserSession, current: str, new: str
 ) -> None:
     """Change le mot de passe et ferme toutes les autres sessions."""
-    if not verify_password(user.password_hash, current):
+    if not await _compute(verify_password, user.password_hash, current):
         raise WrongCredentials("Le mot de passe actuel est incorrect.")
-    user.password_hash = hash_password(new)
+    user.password_hash = await _compute(hash_password, new)
     await db.execute(
         delete(UserSession).where(UserSession.user_id == user.id, UserSession.id != session.id)
     )

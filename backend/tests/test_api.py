@@ -304,6 +304,28 @@ async def test_a_stranger_cannot_lock_the_owner_out(live_settings: Settings) -> 
             assert (await send(owner, "POST", "/api/auth/login", right)).status_code == 200
 
 
+async def test_login_burst_is_bounded_and_does_not_freeze(live_settings: Settings) -> None:
+    """Un seul abonné IPv6 change d'adresse à chaque essai."""
+    async with running_app(live_settings) as client:
+
+        async def attempt(index: int) -> int:
+            async with from_address(client, f"2001:db8:1:1::{index:x}") as visitor:
+                body = {"email": f"inconnu{index}@example.com", "password": "z" * 12}
+                return (await send(visitor, "POST", "/api/auth/login", body)).status_code
+
+        burst = [asyncio.create_task(attempt(index)) for index in range(1, 41)]
+        loop = asyncio.get_running_loop()
+        worst = 0.0
+        while not all(task.done() for task in burst):
+            started = loop.time()
+            await asyncio.sleep(0.005)
+            worst = max(worst, loop.time() - started)
+        codes = [task.result() for task in burst]
+        assert codes.count(401) <= 20
+        assert codes.count(429) >= 20
+        assert worst < 0.5, "la boucle d'événements reste disponible"
+
+
 async def test_live_journey(
     live_settings: Settings, gateway: FakeGateway, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -17,12 +17,16 @@ class SlidingWindowLimiter:
         self._window = window_seconds
         self._clock = clock
         self._hits: dict[str, deque[float]] = {}
+        self._next_sweep = 0.0
 
     def check(self, key: str) -> None:
         """Compte une tentative. Lève TooManyRequests si la limite est dépassée."""
         now = self._clock()
-        self._evict(now)
+        if now >= self._next_sweep:
+            self._sweep(now)
         hits = self._hits.setdefault(key, deque())
+        while hits and hits[0] <= now - self._window:
+            hits.popleft()
         if len(hits) >= self._limit:
             raise TooManyRequests(int(hits[0] + self._window - now) + 1)
         hits.append(now)
@@ -30,11 +34,8 @@ class SlidingWindowLimiter:
     def reset(self, key: str) -> None:
         self._hits.pop(key, None)
 
-    def _evict(self, now: float) -> None:
+    def _sweep(self, now: float) -> None:
+        """Libère les clés oubliées, une fois par fenêtre."""
         horizon = now - self._window
-        for key in list(self._hits):
-            hits = self._hits[key]
-            while hits and hits[0] <= horizon:
-                hits.popleft()
-            if not hits:
-                del self._hits[key]
+        self._hits = {key: hits for key, hits in self._hits.items() if hits and hits[-1] > horizon}
+        self._next_sweep = now + self._window
