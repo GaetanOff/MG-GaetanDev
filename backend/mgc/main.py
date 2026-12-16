@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from pydantic import BaseModel
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mgc import models  # noqa: F401  (déclare toutes les tables)
 from mgc.auth.deps import CsrfMiddleware
@@ -15,7 +17,7 @@ from mgc.commands.routes import router as commands_router
 from mgc.core.config import AppMode, Settings, get_settings
 from mgc.core.errors import install_error_handlers
 from mgc.core.logging import configure_logging
-from mgc.core.web import install_web
+from mgc.core.web import install_web, security_headers
 from mgc.history.routes import router as history_router
 from mgc.notifications.routes import router as notifications_router
 from mgc.services import AppServices, Services
@@ -46,14 +48,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="MG Companion", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
     )
-    install_error_handlers(app)
+    install_error_handlers(app, security_headers(settings))
     app.add_middleware(CsrfMiddleware)
 
-    @app.get("/api/health", tags=["système"])
-    async def health(services: AppServices) -> HealthOut:
-        async with services.engine.connect() as connection:
-            await connection.execute(text("SELECT 1"))
-        return HealthOut(status="ok", mode=services.mode)
+    @app.api_route("/api/health", methods=["GET", "HEAD"], tags=["système"])
+    async def health(services: AppServices, response: Response) -> HealthOut:
+        """503 si la base ne répond pas, ou si une tâche de fond s'est arrêtée."""
+        status = "ok"
+        try:
+            async with asyncio.timeout(3), services.engine.connect() as connection:
+                await connection.execute(text("SELECT 1"))
+        except (SQLAlchemyError, OSError, TimeoutError):
+            status = "database_unavailable"
+        else:
+            if not (services.scheduler.alive and services.messages.alive):
+                status = "background_stopped"
+        if status != "ok":
+            response.status_code = 503
+        return HealthOut(status=status, mode=services.mode)
 
     for router in (
         auth_router,

@@ -10,5 +10,5 @@
     "outDir": "node_modules/.cache/tsc/sw",
     "types": []
   },
-  "include": ["src/sw.ts"]
+  "include": ["src/sw.ts", "src/lib/push-payload.ts"]
 }

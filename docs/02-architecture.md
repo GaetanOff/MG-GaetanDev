@@ -70,7 +70,9 @@ queued ─▶ sent ─▶ processing ─┬─▶ confirmed    l'état relu corr
 ```
 
 - Aucune commande n'est rejouée après un délai dépassé, car elle a pu être exécutée.
-- Un jeton expiré est le seul cas de renvoi : le serveur a refusé la requête avant de la transmettre.
+- Un jeton expiré est le seul cas de renvoi, et seulement si MG n'avait pas encore accepté la commande.
+- Si la réponse du serveur se perd en route, l'interface cherche la commande par sa clé. Elle ne la renvoie pas.
+- Un état antérieur à la commande ne la confirme jamais.
 - Une clé d'idempotence évite les doubles envois quand le réseau mobile coupe.
 - Au redémarrage, une commande restée en cours devient `unconfirmed`.
 
@@ -79,6 +81,10 @@ queued ─▶ sent ─▶ processing ─┬─▶ confirmed    l'état relu corr
 La lecture du cache est partielle : elle ne contient pas les portes. Chaque champ garde donc sa propre
 date d'observation, et une lecture partielle n'efface jamais une valeur connue. L'interface date les
 portes séparément.
+
+Un kilométrage qui recule, ou saute plus vite qu'une voiture ne roule, est tenu pour faux : il n'est
+pas enregistré, mais le verrouillage et les portes restent à jour. S'il se répète trois fois, il devient
+la nouvelle référence.
 
 ### Messages de MG
 
@@ -107,7 +113,8 @@ L'historique commence à la première synchronisation. Rien n'est reconstitué a
 | Vol des identifiants MG | AES-256-GCM, clé hors de la base, jamais renvoyés au navigateur |
 | Vol de session | Jeton aléatoire de 256 bits, seul son SHA-256 est stocké, cookie `__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict` |
 | CSRF | `SameSite=Strict`, contrôle de `Origin` et en-tête dédié obligatoire |
-| Force brute | Argon2id, limitation par IP et par compte, Cloudflare Turnstile en option |
+| Force brute | Argon2id, limitation par réseau et par compte, Cloudflare Turnstile en option |
+| Téléphone perdu | Appareil déconnecté depuis Réglages, notifications coupées avec lui, mot de passe en option pour déverrouiller |
 | Commande non voulue | Session obligatoire, confirmation exigée aussi côté serveur, limitation de débit |
 | Fuite dans les journaux | Journaux du client SAIC coupés, filtre de masquage global |
 | Injection de script | CSP stricte. Seul script tiers : Turnstile, s'il est activé, sur la page de connexion |
@@ -118,6 +125,16 @@ Les jetons MG restent en mémoire. Un redémarrage entraîne une reconnexion.
 Turnstile est vérifié par le serveur avant le compteur d'essais du compte : sans jeton valide, un robot
 ne peut ni deviner le mot de passe, ni bloquer votre connexion en multipliant les échecs. Si Cloudflare ne
 répond pas, les nouvelles connexions sont refusées ; les sessions ouvertes continuent.
+
+## Ce que voient les tiers
+
+| Service | Quand | Ce qu'il apprend |
+|---|---|---|
+| MG | En permanence | Tout ce que la voiture lui envoie déjà, plus vos commandes |
+| OpenFreeMap | À l'ouverture de la carte | L'adresse IP de l'appareil, celle de votre site, et le quartier affiché |
+| Apple Plans | Si vous touchez « Y aller à pied » | La position exacte |
+| Apple, Google, Mozilla, Microsoft | À chaque notification | L'heure et votre contact `VAPID_SUBJECT`. Le contenu est chiffré |
+| Cloudflare | Sur la page de connexion, si Turnstile est activé | L'adresse IP et le navigateur |
 
 ## Risques acceptés
 

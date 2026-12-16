@@ -117,13 +117,23 @@ class FakeGateway:
         self.token: str | None = None
         self.token_lifetime = 3600
         self.logins = 0
+        self.refused_logins = 0
         self.live_reads = 0
         self.commands: list[dict[str, Any]] = []
         self.refuse_code: int | None = None
         self.refuse_message = "Request failed. Please check the vehicle status and try again.(255)"
         self.vehicle_answers = True
         self.ignore_commands = False
+        # La lecture directe rend un état ancien : (âge en secondes, valeurs d'alors).
+        self.stale_live: tuple[int, dict[str, Any]] | None = None
+        self.control_reply_empty = False
         self.down = False
+        # Réponse brute (statut, corps, type) renvoyée à la place de toutes les autres.
+        # L'heure du client est fausse : MG refuse tout en 403.
+        self.clock_refused = False
+        # L'application officielle reprend la session juste après la prise en charge.
+        self.takeover_after_control = False
+        self.outage: tuple[int, str, str] | None = None
         self.turnstile_down = False
         self.spent_tokens: set[str] = set()
         self.messages: list[dict[str, Any]] = []
@@ -202,6 +212,9 @@ class FakeGateway:
     async def _handle(self, path: str, request: Request) -> Response:
         if self.down:
             return Response("Bad Gateway", status_code=502)
+        if self.outage:
+            status, content, media_type = self.outage
+            return Response(content, status_code=status, media_type=media_type)
         body = (await request.body()).decode()
         self._check_signature(request, body)
         plain = decrypt_request(
@@ -210,6 +223,9 @@ class FakeGateway:
             original_request_content=body,
             base_uri=self.base_uri,
         ).decode()
+        if self.clock_refused:
+            message = "Your device's time setting is incorrect. Please correct it and try again."
+            return self._reply(request, {"code": 403, "message": message})
         if path == "oauth/token":
             return self._reply(request, self._login(plain))
         if not self.token or request.headers.get("blade-auth") != self.token:
@@ -222,7 +238,11 @@ class FakeGateway:
             case "vehicle/status":
                 return self._deferred(request, self._live)
             case "vehicle/control":
-                return self._deferred(request, lambda: self._control(json.loads(plain)))
+                reply = self._deferred(request, lambda: self._control(json.loads(plain)))
+                if self.takeover_after_control:
+                    self.takeover_after_control = False
+                    self.official_app_logs_in()
+                return reply
             case "message/list":
                 return self._reply(request, {"code": 0, "data": self._messages(request)})
             case "message/status":
@@ -272,6 +292,7 @@ class FakeGateway:
     def _login(self, plain: str) -> dict[str, Any]:
         form = {key: values[0] for key, values in parse_qs(plain).items()}
         if form.get("username") != USERNAME or form.get("password") != sha1_hex_digest(PASSWORD):
+            self.refused_logins += 1
             return {"code": 401, "message": "incorrect password"}
         self.logins += 1
         self.token = f"jeton-secret-{self.logins}"
@@ -304,9 +325,14 @@ class FakeGateway:
 
     def _live(self) -> dict[str, Any]:
         self.live_reads += 1
+        status = self.status
         self.status_time = int(time.time())
+        if self.stale_live:
+            age, changes = self.stale_live
+            status = self.status | changes
+            self.status_time -= age
         return {
-            "basicVehicleStatus": self.status,
+            "basicVehicleStatus": status,
             "extendedVehicleStatus": {"alertDataSum": [0, 0, 0, 0]},
             "gpsPosition": self._gps(),
             "statusTime": self.status_time,
@@ -332,14 +358,18 @@ class FakeGateway:
                 case "2":
                     self.status["lockStatus"] = 0
                 case "5":
-                    self.status["frontLeftSeatHeatLevel"] = params[17]
-                    self.status["frontRightSeatHeatLevel"] = params[18]
+                    # Comme sur certaines MG : deux sièges dans une requête, rien ne se passe.
+                    if not {17, 18} <= params.keys():
+                        seat = (
+                            "frontLeftSeatHeatLevel" if 17 in params else "frontRightSeatHeatLevel"
+                        )
+                        self.status[seat] = params.get(17, params.get(18))
                 case "6":
                     self.status["remoteClimateStatus"] = params[19]
                 case "32":
                     self.status["rmtHtdRrWndSt"] = params[23]
         return {
-            "basicVehicleStatus": dict(self.status),
+            "basicVehicleStatus": None if self.control_reply_empty else dict(self.status),
             "gpsPosition": self._gps(),
             "failureType": 0,
             "rvcReqSts": "AQ==",

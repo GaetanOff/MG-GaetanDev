@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
+import { readPushPayload } from './lib/push-payload'
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -14,16 +15,8 @@ self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') self.skipWaiting()
 })
 
-interface PushPayload {
-  title: string
-  body: string
-  url: string
-  tag: string
-}
-
 self.addEventListener('push', (event) => {
-  const payload = event.data?.json() as PushPayload | undefined
-  if (!payload) return
+  const payload = readPushPayload(event.data?.text())
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,

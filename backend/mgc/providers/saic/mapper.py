@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from saic_ismart_client_ng.api.message import MessageEntity
@@ -18,6 +20,7 @@ from saic_ismart_client_ng.api.vehicle.alarm import AlarmSwitch
 
 from mgc.providers.base import EmptyStatus
 from mgc.vehicle.domain import (
+    MG3_CLIMATE_MODES,
     AlarmSwitches,
     Climate,
     CommandCapability,
@@ -32,8 +35,12 @@ from mgc.vehicle.domain import (
 
 NOT_AVAILABLE = -128
 _INVALID_TIMESTAMPS = frozenset({0, 2147483647})
-_PSI_X2_TO_BAR = 0.0689476 / 2
 _CLOCK_SKEW = timedelta(minutes=10)
+
+# Compteur au maximum de ses 16 bits, et valeurs qu'aucune voiture n'atteint : la lecture est
+# fausse, ou le champ saturé. Le kilométrage est alors inconnu.
+_ODOMETER_SATURATED = 65535
+_ODOMETER_MAX = 10_000_000
 
 MG3_SERIES = "ZP22"
 
@@ -57,9 +64,12 @@ class SensorMap:
     bonnet: bool = False
     exterior_temp: bool = False
     seat_heat: bool = True
+    tyre_bar_per_unit: float = 0.04
 
     @classmethod
-    def from_config(cls, config: Mapping[str, str]) -> SensorMap:
+    def from_config(
+        cls, config: Mapping[str, str], *, tyre_bar_per_unit: float = 0.04
+    ) -> SensorMap:
         default = cls()
         return cls(
             doors=_digits(config.get("DOOR"), default.doors),
@@ -69,6 +79,7 @@ class SensorMap:
             bonnet=_flag(config.get("BONNUT"), default.bonnet),
             exterior_temp=_flag(config.get("EXTEMP"), default.exterior_temp),
             seat_heat=_flag(config.get("HEATEDSEAT"), default.seat_heat),
+            tyre_bar_per_unit=tyre_bar_per_unit,
         )
 
 
@@ -97,13 +108,19 @@ def to_identity(vin: VinInfo) -> VehicleIdentity:
     if not vin.vin:
         raise EmptyStatus("MG n'a pas renvoyé d'identifiant pour ce véhicule.")
     config = model_config(vin)
+    series = (vin.series or "").strip()
+    is_mg3 = series.upper().startswith(MG3_SERIES)
     commands = [
         CommandCapability(type=CommandType.LOCK, evidence=Evidence.REPORTED),
         CommandCapability(type=CommandType.UNLOCK, evidence=Evidence.REPORTED),
     ]
     if _flag(config.get("T11"), True):
         commands += [
-            CommandCapability(type=CommandType.CLIMATE_START, evidence=Evidence.PARTIAL),
+            CommandCapability(
+                type=CommandType.CLIMATE_START,
+                evidence=Evidence.REPORTED if is_mg3 else Evidence.PARTIAL,
+                modes=MG3_CLIMATE_MODES if is_mg3 else None,
+            ),
             CommandCapability(type=CommandType.CLIMATE_STOP, evidence=Evidence.REPORTED),
         ]
     if SensorMap.from_config(config).seat_heat:
@@ -113,12 +130,12 @@ def to_identity(vin: VinInfo) -> VehicleIdentity:
         CommandCapability(type=CommandType.FIND_CAR, evidence=Evidence.UNVERIFIED),
     ]
     model = (vin.modelName or "").strip()
-    series = (vin.series or "").strip()
-    name = "MG3 Hybrid+" if series.upper().startswith(MG3_SERIES) else model or "MG"
+    name = "MG3 Hybrid+" if is_mg3 else model or "MG"
     return VehicleIdentity(
         vin=vin.vin,
         name=name,
-        model_year=(vin.modelYear or "").strip() or None,
+        # MG renvoie 2023 pour les MG3 Hybrid+ connues, même récentes : rien n'est affiché.
+        model_year=None if is_mg3 else (vin.modelYear or "").strip() or None,
         series=series or None,
         color=(vin.colorName or "").strip() or None,
         commands=tuple(commands),
@@ -138,9 +155,13 @@ def to_status(
     if basic is None:
         raise EmptyStatus
     captured_at = _timestamp(status_time, now)
-    odometer = _scaled(basic.mileage, 10, minimum=1)
-    if captured_at is None or odometer is None:
+    if captured_at is None or basic.mileage is None or basic.mileage < 1:
         raise EmptyStatus
+    odometer = (
+        _scaled(basic.mileage, 10, minimum=1, maximum=_ODOMETER_MAX)
+        if basic.mileage != _ODOMETER_SATURATED
+        else None
+    )
 
     doors = (basic.driverDoor, basic.passengerDoor, basic.rearLeftDoor, basic.rearRightDoor)
     door = [_open(v) if s else None for v, s in zip(doors, sensors.doors, strict=True)]
@@ -152,6 +173,10 @@ def to_status(
     )
     window = [_open(v) if s else None for v, s in zip(windows, sensors.windows, strict=True)]
     latitude, longitude, position_at = _position(gps, now)
+    if latitude is not None and position_at is None:
+        # Le cache ne date pas la position : elle est celle du dernier contact avec la voiture.
+        position_at = captured_at
+    tyre = partial(_tyre, bar_per_unit=sensors.tyre_bar_per_unit)
 
     return VehicleStatus(
         captured_at=captured_at,
@@ -169,7 +194,8 @@ def to_status(
         window_rear_right=window[3],
         engine_running=None if basic.engineStatus is None else basic.engineStatus == 1,
         handbrake=None if basic.handBrake is None else basic.handBrake == 1,
-        fuel_pct=_ranged(basic.fuelLevelPrc, 0, 100),
+        # 0 % accompagne surtout les lectures fausses : le dernier niveau connu est gardé.
+        fuel_pct=_ranged(basic.fuelLevelPrc, 1, 100),
         fuel_range_km=_scaled(basic.fuelRange, 10, minimum=0, maximum=20000),
         odometer_km=odometer,
         journey_id=_ranged(basic.currentJourneyId, 1, 2**31),
@@ -177,10 +203,10 @@ def to_status(
         interior_temp_c=_temperature(basic.interiorTemperature),
         exterior_temp_c=_temperature(basic.exteriorTemperature) if sensors.exterior_temp else None,
         aux_battery_v=_scaled(basic.batteryVoltage, 10, minimum=50, maximum=200),
-        tyre_front_left_bar=_tyre(basic.frontLeftTyrePressure),
-        tyre_front_right_bar=_tyre(basic.frontRightTyrePressure),
-        tyre_rear_left_bar=_tyre(basic.rearLeftTyrePressure),
-        tyre_rear_right_bar=_tyre(basic.rearRightTyrePressure),
+        tyre_front_left_bar=tyre(basic.frontLeftTyrePressure),
+        tyre_front_right_bar=tyre(basic.frontRightTyrePressure),
+        tyre_rear_left_bar=tyre(basic.rearLeftTyrePressure),
+        tyre_rear_right_bar=tyre(basic.rearRightTyrePressure),
         climate=_CLIMATE.get(basic.remoteClimateStatus)
         if basic.remoteClimateStatus is not None
         else None,
@@ -194,6 +220,26 @@ def to_status(
     )
 
 
+def read_entry(raw: Any) -> MessageEntity | None:
+    """Lit un message brut. MG envoie certains champs tantôt en nombre, tantôt en texte."""
+    if not isinstance(raw, dict):
+        return None
+
+    def text(key: str) -> str | None:
+        value = raw.get(key)
+        return str(value) if isinstance(value, str | int) else None
+
+    created = raw.get("createTime")
+    return MessageEntity(
+        messageId=text("messageId"),
+        messageType=text("messageType"),
+        messageTime=text("messageTime"),
+        createTime=created if isinstance(created, int) else None,
+        title=text("title"),
+        vin=text("vin"),
+    )
+
+
 def to_message(message: MessageEntity, *, now: datetime) -> VehicleMessage | None:
     """Convertit un message MG. Renvoie None s'il n'a pas d'identifiant."""
     if message.messageId is None:
@@ -201,7 +247,7 @@ def to_message(message: MessageEntity, *, now: datetime) -> VehicleMessage | Non
     sent_at = message.create_time_utc
     if sent_at is None and message.message_time_or_none is not None:
         # Les serveurs européens datent les messages en heure d'Europe centrale, sans le préciser.
-        sent_at = message.message_time_or_none.replace(tzinfo=_SERVER_TZ).astimezone(UTC)
+        sent_at = _server_time(message.message_time_or_none, now)
     is_start = message.messageType == _MESSAGE_VEHICLE_START
     return VehicleMessage(
         id=str(message.messageId)[:64],
@@ -209,6 +255,14 @@ def to_message(message: MessageEntity, *, now: datetime) -> VehicleMessage | Non
         title=(message.title or "Message sans titre").strip()[:200],
         sent_at=min(sent_at or now, now),
     )
+
+
+def _server_time(naive: datetime, now: datetime) -> datetime:
+    """Au passage à l'heure d'hiver, une heure existe deux fois : la plus récente déjà passée."""
+    winter = naive.replace(tzinfo=_SERVER_TZ, fold=1).astimezone(UTC)
+    if winter <= now + _CLOCK_SKEW:
+        return winter
+    return naive.replace(tzinfo=_SERVER_TZ, fold=0).astimezone(UTC)
 
 
 def to_alarm_switches(switches: list[AlarmSwitch]) -> AlarmSwitches:
@@ -241,8 +295,8 @@ def _temperature(value: int | None) -> int | None:
     return value
 
 
-def _tyre(value: int | None) -> float | None:
-    return round(value * _PSI_X2_TO_BAR, 2) if value is not None and 0 < value <= 255 else None
+def _tyre(value: int | None, *, bar_per_unit: float) -> float | None:
+    return round(value * bar_per_unit, 2) if value is not None and 0 < value <= 255 else None
 
 
 def _timestamp(value: int | None, now: datetime) -> datetime | None:

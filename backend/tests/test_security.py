@@ -5,11 +5,14 @@ import json
 import logging
 import subprocess
 import sys
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import text
 
+from mgc.auth.service import WeakPassword, hash_password
 from mgc.core.config import AppMode, Settings, get_settings
 from mgc.core.crypto import SecretBox, SecretDecryptionError, generate_master_key
 from mgc.core.errors import TooManyRequests
@@ -100,6 +103,11 @@ def format_log(message: str, **extra: object) -> str:
         '"access_token": "jeton-secret-1"',
         "password=MotDePasse2026",
         "blade-auth: jeton-secret-2",
+        "lsjwtestmg3000001",
+        "MASTER_KEY=clemaitresse",
+        "POSTGRES_PASSWORD=motdebase",
+        "Cookie: __Host-mgc_session=jeton",
+        '"latitude": 44.8412',
     ],
 )
 def test_logs_hide_secrets(secret: str) -> None:
@@ -111,6 +119,16 @@ def test_logs_hide_sensitive_fields() -> None:
     entry = json.loads(format_log("x", password="abc", latitude=44.8, status=200))
     assert entry["password"] == entry["latitude"] == "[masqué]"
     assert entry["status"] == 200
+
+
+def test_logs_hide_nested_and_embedded_secrets() -> None:
+    line = format_log(
+        "postgresql://mgc:motdebase@db/x puis https://web.push.apple.com/abonnement-secret",
+        payload={"password": "abc", "items": [{"vin": "x", "note": "LSJWTESTMG3000001"}]},
+    )
+    for secret in ("motdebase", "abonnement-secret", "abc", "LSJWTESTMG3000001"):
+        assert secret not in line
+    assert "0123456789abcdef0" not in format_log("0123456789abcdef0")
 
 
 def test_saic_client_never_logs() -> None:
@@ -132,6 +150,11 @@ def test_saic_client_never_logs() -> None:
         ("https://web.push.apple.com:8443/abc", False),
         ("https://user@web.push.apple.com/abc", False),
         ("https://[invalide", False),
+        ("https://127.0.0.1\\.push.apple.com/x", False),
+        ("https://127.0.0.1%2f.push.apple.com/x", False),
+        ("https://127.0.0.1#.push.apple.com/x", False),
+        ("https://127.0.0.1 .push.apple.com/x", False),
+        ("https:///web.push.apple.com/x", False),
     ],
 )
 def test_push_endpoints(endpoint: str, allowed: bool) -> None:
@@ -216,3 +239,130 @@ async def test_interface_and_headers(demo_settings: Settings, tmp_path: Path) ->
 
         huge = await client.post("/api/auth/login", content=b"x" * 70_000, headers=WRITE_HEADERS)
         assert huge.status_code == 413
+
+
+async def test_instance_lock_is_taken_back(
+    demo_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PostgreSQL redémarre : le verrou est repris, sauf si une autre instance l'a déjà."""
+    monkeypatch.setattr("mgc.services._INSTANCE_LOCK_WAIT_SECONDS", 1)
+
+    async def cut(services: Services) -> None:
+        async with services.engine.connect() as connection:
+            await connection.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_locks "
+                    "WHERE locktype = 'advisory' AND pid <> pg_backend_pid()"
+                )
+            )
+
+    first, second = Services(demo_settings), Services(demo_settings)
+    await first.start()
+    await cut(first)
+    assert await first.check_lock() is True
+    with pytest.raises(StartupError, match="autre instance"):
+        await second.start()
+    await cut(first)
+    assert await second._try_lock() is True
+    assert await first.check_lock() is False
+    await second.stop()
+    await first.stop()
+
+
+async def test_body_is_measured_not_trusted(demo_settings: Settings) -> None:
+    """Un en-tête qui annonce 5 octets, suivi de 300 Ko."""
+    async with running_app(demo_settings) as client:
+        read = 0
+
+        async def chunks() -> AsyncIterator[bytes]:
+            nonlocal read
+            for _ in range(300):
+                read += 1024
+                yield b"x" * 1024
+
+        headers = {**WRITE_HEADERS, "Content-Length": "5", "Content-Type": "application/json"}
+        response = await client.post("/api/auth/login", content=chunks(), headers=headers)
+        assert response.status_code == 413
+        assert read < 80 * 1024
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("https://MG.exemple.fr/", "https://mg.exemple.fr"),
+        ("https://mg.exemple.fr:443", "https://mg.exemple.fr"),
+        ("https://mg.exemple.fr:8443", "https://mg.exemple.fr:8443"),
+        ("http://localhost:8080", "http://localhost:8080"),
+    ],
+)
+def test_public_origin_is_normalized(typed: str, expected: str) -> None:
+    assert Settings(_env_file=None, public_origin=typed).public_origin == expected
+
+
+@pytest.mark.parametrize("wrong", ["https://mg.exemple.fr/app", "mg.exemple.fr", "ftp://x", ""])
+def test_unusable_public_origin_is_refused(wrong: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, public_origin=wrong)
+
+
+def test_only_this_machine_is_local() -> None:
+    for host in ("localhost.evil.example", "127.0.0.1.nip.io"):
+        with pytest.raises(ValidationError, match="https"):
+            Settings(
+                _env_file=None,
+                app_mode=AppMode.LIVE,
+                master_key=generate_master_key(),  # type: ignore[arg-type]
+                public_origin=f"http://{host}",
+            )
+
+
+@pytest.mark.parametrize("damage", [lambda t: t[:-3], lambda t: t[:8], lambda t: "é" + t])
+def test_damaged_secret_is_unreadable_not_fatal(damage: Callable[[str], str]) -> None:
+    """L'application doit démarrer, pour qu'on puisse ressaisir le compte MG."""
+    secrets = box()
+    with pytest.raises(SecretDecryptionError):
+        secrets.decrypt(damage(secrets.encrypt("motdepasse", context="a")), context="a")
+
+
+@pytest.mark.parametrize(
+    ("password", "accepted"),
+    [
+        ("aaaaaaaaaaaa", False),
+        ("121212121212", False),
+        ("Password123456!", False),
+        ("motdepasse2026", False),
+        ("azertyazerty12", False),
+        ("MGCompanion2026", False),
+        ("un-mot-de-passe-solide", True),
+        ("tortue violette garage", True),
+        ("k9#vRz2!pQ7w", True),
+    ],
+)
+def test_guessable_passwords_are_refused(password: str, accepted: bool) -> None:
+    if accepted:
+        assert hash_password(password)
+    else:
+        with pytest.raises(WeakPassword):
+            hash_password(password)
+
+
+def test_secrets_come_from_files_and_stay_out_of_repr(tmp_path: Path) -> None:
+    key = generate_master_key()
+    (tmp_path / "master_key").write_text(key)
+    (tmp_path / "database_password").write_text("secret-de-base")
+    settings = Settings(
+        _env_file=None,
+        _secrets_dir=str(tmp_path),
+        database_url="postgresql+asyncpg://mgc_app@db:5432/mgc_live",
+    )
+    assert settings.master_key_bytes == base64.urlsafe_b64decode(key)
+    assert settings.database_url == "postgresql+asyncpg://mgc_app:secret-de-base@db:5432/mgc_live"
+    assert "secret-de-base" not in repr(settings)
+    assert key not in repr(settings)
+
+
+def test_clear_text_gateway_and_unknown_timezone_are_refused() -> None:
+    with pytest.raises(ValidationError, match="https"):
+        Settings(_env_file=None, saic_base_uri="http://gateway.example/")
+    with pytest.raises(ValidationError, match="fuseau"):
+        Settings(_env_file=None, timezone="Europe/Pariss")

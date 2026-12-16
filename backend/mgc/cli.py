@@ -15,7 +15,7 @@ from typing import Any
 
 from alembic import command as alembic
 from alembic.config import Config
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.engine import make_url
 
 from mgc.core.config import get_settings
@@ -60,6 +60,7 @@ def migrate() -> None:
 async def _create_user(email: str, password: str) -> None:
     from mgc.auth.models import User, UserSession
     from mgc.auth.service import hash_password, normalize_email
+    from mgc.notifications.models import PushSubscription
 
     engine = build_engine(get_settings().database_url)
     try:
@@ -72,12 +73,17 @@ async def _create_user(email: str, password: str) -> None:
                 db.add(user)
             user.password_hash = hash_password(password)
             if not created:
-                for session in await db.scalars(
-                    select(UserSession).where(UserSession.user_id == user.id)
-                ):
-                    await db.delete(session)
+                # Un appareil perdu ne doit plus rien recevoir non plus.
+                await db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+                await db.execute(
+                    delete(PushSubscription).where(PushSubscription.user_id == user.id)
+                )
             await db.commit()
-            print("Compte créé." if created else "Mot de passe remplacé, sessions fermées.")
+            print(
+                "Compte créé."
+                if created
+                else "Mot de passe remplacé, appareils déconnectés, notifications coupées."
+            )
     finally:
         await engine.dispose()
 

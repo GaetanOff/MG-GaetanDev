@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import logging
+import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.core.config import Settings
@@ -24,6 +26,7 @@ from mgc.providers.base import (
     EmptyStatus,
     InvalidCredentials,
     ProviderError,
+    ServerClockWrong,
     ServiceDown,
     SessionState,
     SessionTakenOver,
@@ -38,6 +41,8 @@ from mgc.vehicle.state import current_values, ingest, observed_at
 logger = logging.getLogger(__name__)
 
 _FAILURES_BEFORE_ALERT = 4
+# Aucun passage ne dure aussi longtemps : au-delà, la boucle est bloquée.
+_STALLED_SECONDS = 900
 _DRIVING_INTERVAL = timedelta(minutes=5)
 _START_FOLLOW_UP = timedelta(minutes=20)
 _DOOR_FIELDS = ("door_driver", "door_passenger", "door_rear_left", "door_rear_right", "boot")
@@ -66,6 +71,7 @@ class Connection(BaseModel):
 class CommandView(BaseModel):
     type: str
     evidence: str
+    modes: list[str] | None
     confirmed_at: datetime | None
 
 
@@ -83,7 +89,13 @@ class VehicleView(BaseModel):
 
 _ERROR_MESSAGES = {
     error.code: error.message
-    for error in (VehicleUnreachable, ServiceDown, InvalidCredentials, EmptyStatus)
+    for error in (
+        VehicleUnreachable,
+        ServiceDown,
+        InvalidCredentials,
+        EmptyStatus,
+        ServerClockWrong,
+    )
 }
 
 
@@ -110,6 +122,9 @@ class VehicleService:
         # Erreur survenue avant que la voiture soit connue : elle n'a pas encore de ligne en base.
         self._early_error: str | None = None
         self._started_at: datetime | None = None
+        # Les équipements sont relus une fois par démarrage : leur interprétation peut évoluer.
+        self._identified = False
+        self._store_lock = asyncio.Lock()
 
     # Fournisseur
 
@@ -119,17 +134,25 @@ class VehicleService:
         self._error_reported = False
         self._early_error = None
         self._last_refresh_request = None
+        self._identified = False
         if previous is not None:
             await previous.close()
 
     async def register(self, db: AsyncSession, identity: VehicleIdentity) -> Vehicle:
-        vin_hash = sha256_hex(identity.vin)
-        vehicle = await db.scalar(select(Vehicle).where(Vehicle.vin_hash == vin_hash))
+        vin_hash = self._vin_digest(identity.vin)
+        suffix = identity.vin[-6:]
+        # La fin du VIN retrouve la voiture après un changement de MASTER_KEY, ou si elle a été
+        # enregistrée avec l'ancienne empreinte.
+        vehicle = await db.scalar(
+            select(Vehicle)
+            .where(or_(Vehicle.vin_hash == vin_hash, Vehicle.vin_suffix == suffix))
+            .order_by((Vehicle.vin_hash == vin_hash).desc())
+            .limit(1)
+        )
         if vehicle is None:
-            vehicle = Vehicle(
-                vin_hash=vin_hash, vin_suffix=identity.vin[-6:], state={}, active_alerts=[]
-            )
+            vehicle = Vehicle(vin_suffix=suffix, state={}, active_alerts=[])
             db.add(vehicle)
+        vehicle.vin_hash = vin_hash
         vehicle.name = identity.name
         vehicle.model_year = identity.model_year
         vehicle.series = identity.series
@@ -137,7 +160,14 @@ class VehicleService:
         vehicle.commands = [c.model_dump(mode="json") for c in identity.commands]
         await db.flush()
         self.vehicle_id = vehicle.id
+        self._identified = True
         return vehicle
+
+    def _vin_digest(self, vin: str) -> str:
+        """Avec une clé absente de la base : un VIN se retrouve vite depuis une empreinte nue."""
+        if self._settings.master_key is None:
+            return sha256_hex(vin)
+        return hmac.new(self._settings.master_key_bytes, vin.encode(), "sha256").hexdigest()
 
     async def require_vehicle(self, db: AsyncSession) -> Vehicle:
         vehicle = await self.find_vehicle(db)
@@ -217,7 +247,7 @@ class VehicleService:
             return
         try:
             async with self._sessions() as db:
-                if await self.find_vehicle(db) is None:
+                if not self._identified or await self.find_vehicle(db) is None:
                     await self.register(db, await provider.identify())
                     await db.commit()
             if live:
@@ -250,7 +280,8 @@ class VehicleService:
 
     async def _store(self, status: VehicleStatus, *, live: bool) -> None:
         now = self._clock()
-        async with self._sessions() as db:
+        # Un relevé se compare au précédent : deux à la fois compteraient le même trajet deux fois.
+        async with self._store_lock, self._sessions() as db:
             vehicle = await self.require_vehicle(db)
             await ingest(db, vehicle, status, now=now, tank_l=self._settings.tank_capacity_l)
             if live:
@@ -393,6 +424,7 @@ class VehicleService:
                 CommandView(
                     type=command["type"],
                     evidence=command["evidence"],
+                    modes=command.get("modes"),
                     confirmed_at=confirmed.get(command["type"]),
                 )
                 for command in vehicle.commands
@@ -414,9 +446,15 @@ class SyncScheduler:
         self._service = service
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
+        self._due = 0.0
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run())
+
+    @property
+    def alive(self) -> bool:
+        """La boucle tourne encore, et son dernier passage n'est pas en retard."""
+        return self._task is not None and not self._task.done() and time.monotonic() < self._due
 
     def nudge(self) -> None:
         """Avance le prochain passage."""
@@ -430,10 +468,12 @@ class SyncScheduler:
     async def _run(self) -> None:
         while True:
             delay = timedelta(minutes=5)
+            self._due = time.monotonic() + _STALLED_SECONDS
             try:
                 delay = await self._service.tick()
             except Exception:
                 logger.exception("scheduler_tick_failed")
+            self._due = time.monotonic() + delay.total_seconds() + _STALLED_SECONDS
             self._wake.clear()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), delay.total_seconds())

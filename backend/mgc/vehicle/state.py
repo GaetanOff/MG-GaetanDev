@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.history.models import Trip
@@ -24,12 +24,20 @@ _VOLATILE = frozenset(
 _VOLATILE_TTL = timedelta(minutes=20)
 _INACTIVE: tuple[Any, ...] = (False, "off")
 
+# Un kilométrage qui recule ou saute est d'abord tenu pour faux. S'il se répète, c'est la
+# référence qui était fausse.
+_MAX_SPEED_KMH = 200
+_JUMP_MARGIN_KM = 20
+_CONFIRMATIONS = 3
+# Une lecture au kilométrage faux a souvent des niveaux faux aussi.
+_DOUBTFUL = frozenset({"odometer_km", "fuel_pct", "fuel_range_km", "hybrid_battery_raw"})
+
 
 async def ingest(
     db: AsyncSession, vehicle: Vehicle, status: VehicleStatus, *, now: datetime, tank_l: float
 ) -> None:
     """Enregistre un relevé : historique, trajets, pleins et état consolidé."""
-    if status.odometer_km is None:
+    if vehicle.captured_at is not None and status.captured_at < vehicle.captured_at:
         return
     last = await db.scalar(
         select(Snapshot)
@@ -37,14 +45,19 @@ async def ingest(
         .order_by(Snapshot.captured_at.desc(), Snapshot.id.desc())
         .limit(1)
     )
-    if last is not None:
-        if status.captured_at < last.captured_at:
-            return
-        if status.odometer_km < last.odometer_km:
-            logger.warning("odometer_went_backwards")
-            return
+    if last is not None and status.captured_at < last.captured_at:
+        return
 
     known = status.known_values()
+    trusted = last is None or _is_plausible(last, status)
+    if status.odometer_km is None or not (trusted or _is_confirmed(vehicle, status.odometer_km)):
+        # Verrouillage, portes et moteur restent à jour : seuls les chiffres douteux sont écartés.
+        logger.warning("odometer_implausible")
+        merge_state(
+            vehicle, {k: v for k, v in known.items() if k not in _DOUBTFUL}, status.captured_at
+        )
+        return
+    vehicle.suspect_odometer_km, vehicle.suspect_readings = None, 0
     if (
         last is not None
         and last.captured_at == status.captured_at
@@ -66,11 +79,33 @@ async def ingest(
     )
     db.add(snapshot)
     merge_state(vehicle, known, status.captured_at)
-    if last is not None:
+    if not trusted:
+        # Nouvelle référence : l'écart avec l'ancienne n'est pas un trajet.
+        logger.warning("odometer_reference_replaced")
+        await db.execute(
+            update(Trip).where(Trip.vehicle_id == vehicle.id, Trip.is_open).values(is_open=False)
+        )
+    elif last is not None:
         await _derive_history(
             db, vehicle, Reading.from_snapshot(last), Reading.from_snapshot(snapshot), tank_l
         )
     await db.flush()
+
+
+def _is_plausible(last: Snapshot, status: VehicleStatus) -> bool:
+    if status.odometer_km is None:
+        return False
+    hours = (status.captured_at - last.captured_at).total_seconds() / 3600
+    driven = status.odometer_km - last.odometer_km
+    return 0 <= driven <= _JUMP_MARGIN_KM + hours * _MAX_SPEED_KMH
+
+
+def _is_confirmed(vehicle: Vehicle, odometer_km: float) -> bool:
+    suspect = vehicle.suspect_odometer_km
+    agrees = suspect is not None and abs(odometer_km - suspect) <= _JUMP_MARGIN_KM * 5
+    vehicle.suspect_readings = (vehicle.suspect_readings or 0) + 1 if agrees else 1
+    vehicle.suspect_odometer_km = odometer_km
+    return vehicle.suspect_readings >= _CONFIRMATIONS
 
 
 async def _derive_history(

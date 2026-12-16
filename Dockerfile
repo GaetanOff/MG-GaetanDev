@@ -1,12 +1,12 @@
-FROM node:24-alpine AS interface
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS interface
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-fund --no-audit
 COPY frontend ./
 RUN npm run build
 
-FROM python:3.13-slim AS api
-COPY --from=ghcr.io/astral-sh/uv:0.10 /uv /usr/local/bin/uv
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS api
+COPY --from=ghcr.io/astral-sh/uv:0.10@sha256:72ab0aeb448090480ccabb99fb5f52b0dc3c71923bffb5e2e26517a1c27b7fec /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=/venv
 WORKDIR /src
 COPY backend/pyproject.toml backend/uv.lock ./
@@ -14,7 +14,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/mgc ./mgc
 RUN uv sync --frozen --no-dev --no-editable
 
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 RUN useradd --system --uid 10001 --no-create-home mgc
 COPY --from=api /venv /venv
 COPY --from=interface /src/dist /srv/web
@@ -25,4 +25,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=2s \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
 # Un seul processus : il détient l'unique session MG. Voir docs/02-architecture.md.
 # FORWARDED_ALLOW_IPS (lu par uvicorn) désigne les proxys dont on croit l'en-tête X-Forwarded-For.
-CMD ["sh", "-c", "mgc migrate && exec uvicorn --factory mgc.main:create_app --host 0.0.0.0 --port 8000 --workers 1 --no-server-header"]
+CMD ["sh", "-c", "mgc migrate && exec uvicorn --factory mgc.main:create_app --host 0.0.0.0 --port 8000 --workers 1 --no-server-header --limit-concurrency 200 --timeout-keep-alive 10"]

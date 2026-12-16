@@ -1,19 +1,13 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Toaster, toast } from 'sonner'
-import { registerSW } from 'virtual:pwa-register'
+import { Toaster } from 'sonner'
 import { App } from '@/app'
 import { queryClient } from '@/lib/queries'
+import { watchForUpdates } from '@/lib/update'
 import './styles.css'
 
-const updateApp = registerSW({
-  onNeedRefresh: () =>
-    toast('Une nouvelle version est prête.', {
-      duration: Infinity,
-      action: { label: 'Mettre à jour', onClick: () => void updateApp(true) },
-    }),
-})
+watchForUpdates()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('#root introuvable')

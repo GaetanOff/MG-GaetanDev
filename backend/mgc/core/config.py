@@ -6,10 +6,12 @@ from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from typing import Self
-from zoneinfo import ZoneInfo
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 class AppMode(StrEnum):
@@ -20,6 +22,8 @@ class AppMode(StrEnum):
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
+        # Secrets Docker : un fichier par variable, invisible de `docker inspect`.
+        secrets_dir="/run/secrets" if Path("/run/secrets").is_dir() else None,
         extra="ignore",
         env_ignore_empty=True,
         # Sans cela, une erreur de configuration recopie des secrets dans les journaux.
@@ -27,7 +31,12 @@ class Settings(BaseSettings):
     )
 
     app_mode: AppMode = AppMode.DEMO
-    database_url: str = "postgresql+asyncpg://mgc:mgc@localhost:5432/mgc_demo"
+    # Contient un mot de passe : jamais dans une représentation de l'objet.
+    database_url: str = Field(
+        default="postgresql+asyncpg://mgc:mgc@localhost:5432/mgc_demo", repr=False
+    )
+    # Remplace le mot de passe de DATABASE_URL, s'il est fourni à part.
+    database_password: SecretStr | None = None
     public_origin: str = "http://localhost:8080"
     master_key: SecretStr | None = None
     timezone: str = "Europe/Paris"
@@ -47,6 +56,8 @@ class Settings(BaseSettings):
     saic_base_uri: str | None = None
 
     tank_capacity_l: float = Field(default=36.0, gt=0)
+    # 0,04 selon trois projets sur quatre, 0,0345 (PSI x 2) selon le quatrième : voir docs/01.
+    tyre_bar_per_unit: float = Field(default=0.04, ge=0.03, le=0.05)
     unlocked_alert_minutes: int = Field(default=15, ge=5)
     stale_after_hours: int = Field(default=48, ge=1)
 
@@ -65,8 +76,17 @@ class Settings(BaseSettings):
 
     @field_validator("public_origin")
     @classmethod
-    def _strip_origin(cls, value: str) -> str:
-        return value.rstrip("/")
+    def _normalize_origin(cls, value: str) -> str:
+        """Écrit l'adresse comme le navigateur l'enverra, sinon toute action serait refusée."""
+        parts = urlsplit(value.strip())
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
+            raise ValueError("adresse attendue sous la forme https://mg.exemple.fr")
+        if parts.path.strip("/") or parts.query or parts.fragment:
+            raise ValueError("adresse attendue sans chemin, par exemple https://mg.exemple.fr")
+        default = {"http": 80, "https": 443}[parts.scheme]
+        port = "" if parts.port in (None, default) else f":{parts.port}"
+        host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+        return f"{parts.scheme}://{host}{port}"
 
     @field_validator("saic_message_poll_seconds")
     @classmethod
@@ -78,8 +98,30 @@ class Settings(BaseSettings):
     @field_validator("timezone")
     @classmethod
     def _known_timezone(cls, value: str) -> str:
-        ZoneInfo(value)
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("fuseau inconnu, par exemple Europe/Paris") from exc
         return value
+
+    @model_validator(mode="after")
+    def _apply_database_password(self) -> Self:
+        if self.database_password is not None:
+            url = make_url(self.database_url).set(
+                password=self.database_password.get_secret_value().strip()
+            )
+            self.database_url = url.render_as_string(hide_password=False)
+            self.database_password = None
+        return self
+
+    @field_validator("saic_base_uri")
+    @classmethod
+    def _encrypted_gateway(cls, value: str | None) -> str | None:
+        if value is None or value.startswith("https://"):
+            return value
+        if urlsplit(value).hostname in ("localhost", "127.0.0.1"):
+            return value
+        raise ValueError("adresse https attendue : vos identifiants MG y sont envoyés")
 
     @model_validator(mode="after")
     def _check_live_requirements(self) -> Self:
@@ -119,7 +161,7 @@ class Settings(BaseSettings):
 
     @property
     def is_local(self) -> bool:
-        return self.public_origin.startswith(("http://localhost", "http://127.0.0.1"))
+        return urlsplit(self.public_origin).hostname in ("localhost", "127.0.0.1", "::1")
 
     @property
     def is_demo(self) -> bool:

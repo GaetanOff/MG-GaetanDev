@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { ApiError } from '@/lib/api'
 
 interface MessageProps {
   title: string
@@ -19,6 +20,13 @@ export function Message({ title, children, action }: MessageProps) {
 }
 
 export function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  if (error instanceof ApiError && error.code === 'no_vehicle') {
+    return (
+      <Message title="Pas encore de données">
+        Cette page se remplira après la première synchronisation de votre voiture.
+      </Message>
+    )
+  }
   return (
     <div role="alert">
       <Message

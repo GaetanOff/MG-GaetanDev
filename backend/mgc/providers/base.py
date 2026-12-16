@@ -78,6 +78,14 @@ class EmptyStatus(ProviderError):
     message = "MG a renvoyé un état vide. La prochaine lecture sera peut-être complète."
 
 
+class ServerClockWrong(ProviderError):
+    code = "server_clock_wrong"
+    message = (
+        "MG refuse l'heure de votre serveur. Vérifiez qu'il est à l'heure. Vos identifiants ne"
+        " sont pas en cause."
+    )
+
+
 class CommandBusy(ProviderError):
     code = "command_busy"
     message = (

@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
 
 from saic_ismart_client_ng import SaicApi
 from saic_ismart_client_ng.api.vehicle import VehicleControlResp, VinInfo
 from saic_ismart_client_ng.api.vehicle.alarm import AlarmSwitch, AlarmSwitchReq
+from saic_ismart_client_ng.api.vehicle.climate import HeatedSeat
 
 from mgc.core.crypto import sha256_hex
 from mgc.core.db import utcnow
@@ -22,6 +25,7 @@ from mgc.providers.base import (
     ProviderError,
     SessionInfo,
     VehicleProvider,
+    VehicleUnreachable,
 )
 from mgc.providers.saic.mapper import (
     ALARM_FAULT,
@@ -30,6 +34,7 @@ from mgc.providers.saic.mapper import (
     MG3_SERIES,
     SensorMap,
     model_config,
+    read_entry,
     to_alarm_switches,
     to_identity,
     to_message,
@@ -49,14 +54,24 @@ from mgc.vehicle.domain import (
 
 logger = logging.getLogger(__name__)
 
-# Index de température de la passerelle MQTT (2 = 16 °C, 14 = 28 °C). La MG3 MY25.5 ne règle pas
-# la température : seuls les extrêmes ont un effet constaté.
+# La MG3 règle de 16 à 30 °C, index = température - 14. Les deux extrêmes sont utilisés.
 _TEMPERATURE_COLD = 2
-_TEMPERATURE_HOT = 14
+_TEMPERATURE_HOT = 16
 _SEAT_ON_LEVEL = 1
 _FAN_SETTLE_SECONDS = 3.0
+# Au-delà, MG a renvoyé un ancien état au lieu d'interroger la voiture. Même seuil que la
+# passerelle MQTT.
+_MAX_LIVE_AGE = timedelta(minutes=15)
 _MESSAGE_PAGE_SIZE = 10
-_MESSAGE_PAGES = 3
+# Assez pour plusieurs semaines d'interruption. Le repère est presque toujours en première page.
+_MESSAGE_PAGES = 30
+
+
+@dataclass
+class _Mailbox:
+    """Page de messages, sans interprétation : un seul message mal formé ferait tout rejeter."""
+
+    messages: list[Any] | None = None
 
 
 class SaicVehicleProvider(VehicleProvider):
@@ -64,17 +79,21 @@ class SaicVehicleProvider(VehicleProvider):
         self,
         session: SaicSession,
         *,
-        fan_before_climate: Callable[[], bool] = lambda: True,
+        fan_before_climate: Callable[[], bool] = lambda: False,
         fan_settle_seconds: float = _FAN_SETTLE_SECONDS,
+        tyre_bar_per_unit: float = 0.04,
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._session = session
         self._fan_before_climate = fan_before_climate
         self._fan_settle_seconds = fan_settle_seconds
+        self._tyre_bar_per_unit = tyre_bar_per_unit
         self._clock = clock
         self._vin: str | None = None
         self._sensors = SensorMap()
         self._only_vehicle = True
+        # Dernier état donné par la voiture elle-même.
+        self._seats: dict[HeatedSeat, bool | None] = {}
 
     @property
     def session(self) -> SessionInfo:
@@ -106,7 +125,7 @@ class SaicVehicleProvider(VehicleProvider):
         reply = await self._session.call(
             lambda api: api.get_vehicle_status(vin), user_initiated=user_initiated
         )
-        return to_status(
+        status = to_status(
             reply.basicVehicleStatus,
             reply.gpsPosition,
             reply.statusTime,
@@ -114,11 +133,16 @@ class SaicVehicleProvider(VehicleProvider):
             sensors=self._sensors,
             now=self._clock(),
         )
+        if self._clock() - status.captured_at > _MAX_LIVE_AGE:
+            raise VehicleUnreachable
+        return self._remember_seats(status)
 
     async def execute(self, command: VehicleCommand, on_accepted: ProgressCallback) -> CommandReply:
         vin = await self._require_vin(user_initiated=True)
         self._session.listener.on_control_accepted = on_accepted
         try:
+            if command.type is CommandType.SEAT_HEAT:
+                return await self._heat_seats(vin, command)
             if self._needs_fan_first(command):
                 return await self._start_climate_after_fan(vin, command)
             return self._reply(await self._send(vin, command))
@@ -130,15 +154,24 @@ class SaicVehicleProvider(VehicleProvider):
         found: dict[str, VehicleMessage] = {}
         for page in range(1, _MESSAGE_PAGES + 1):
             reply = await self._session.call(
-                lambda api, page=page: api.get_alarm_list(  # type: ignore[misc]
-                    page_num=page, page_size=_MESSAGE_PAGE_SIZE
+                lambda api, page=page: api.execute_api_call_with_optional_result(  # type: ignore[misc]
+                    "GET",
+                    "/message/list",
+                    params={
+                        "pageNum": page,
+                        "pageSize": _MESSAGE_PAGE_SIZE,
+                        "messageGroup": "ALARM",
+                    },
+                    out_type=_Mailbox,
                 ),
                 user_initiated=False,
             )
-            entries = reply.messages if reply else []
-            for entry in entries:
-                message = to_message(entry, now=self._clock())
-                if message is None:
+            entries = (reply.messages if reply else None) or []
+            for raw in entries:
+                entry = read_entry(raw)
+                message = to_message(entry, now=self._clock()) if entry else None
+                if entry is None or message is None:
+                    logger.warning("mg_message_unreadable")
                     continue
                 if message.id == until_id:
                     return list(found.values())
@@ -193,7 +226,10 @@ class SaicVehicleProvider(VehicleProvider):
         )
 
     async def _start_climate_after_fan(self, vin: str, command: VehicleCommand) -> CommandReply:
-        """Contournement MY25.5 : sans ventilation préalable, la clim s'allume sans souffler."""
+        """Contournement pour les MY25.5 dont la clim s'allume sans souffler.
+
+        Désactivé par défaut : il consomme une commande de plus, et MG les compte.
+        """
         await self._session.call(lambda api: api.start_ac_blowing(vin), user_initiated=True)
         await asyncio.sleep(self._fan_settle_seconds)
         try:
@@ -202,6 +238,38 @@ class SaicVehicleProvider(VehicleProvider):
             raise type(exc)(
                 "La ventilation tourne, mais la voiture a refusé le passage en chaud ou en froid."
             ) from exc
+
+    async def _heat_seats(self, vin: str, command: VehicleCommand) -> CommandReply:
+        """Un siège par requête : certaines MG ignorent en silence une requête pour les deux."""
+        wanted = {
+            HeatedSeat.FRONT_LEFT: bool(command.params.left),
+            HeatedSeat.FRONT_RIGHT: bool(command.params.right),
+        }
+        # Un siège déjà dans l'état voulu ne consomme pas de commande.
+        pending = [seat for seat, on in wanted.items() if self._seats.get(seat) is not on]
+        reply = CommandReply()
+        for index, seat in enumerate(pending or wanted):
+            level = _SEAT_ON_LEVEL if wanted[seat] else 0
+            try:
+                response = await self._session.call(
+                    lambda api, seat=seat, level=level: api.control_heated_seat(  # type: ignore[misc]
+                        vin, seat=seat, level=level
+                    ),
+                    user_initiated=True,
+                )
+            except ProviderError as exc:
+                # Le premier siège a déjà changé : l'état réel doit être relu.
+                exc.outcome_unknown = exc.outcome_unknown or index > 0
+                raise
+            reply = self._reply(response)
+        return reply
+
+    def _remember_seats(self, status: VehicleStatus) -> VehicleStatus:
+        self._seats = {
+            HeatedSeat.FRONT_LEFT: status.seat_heat_left,
+            HeatedSeat.FRONT_RIGHT: status.seat_heat_right,
+        }
+        return status
 
     async def _send(self, vin: str, command: VehicleCommand) -> VehicleControlResp:
         return await self._session.call(
@@ -221,7 +289,7 @@ class SaicVehicleProvider(VehicleProvider):
             )
         except EmptyStatus:
             return CommandReply()
-        return CommandReply(status=status)
+        return CommandReply(status=self._remember_seats(status))
 
     async def _require_vin(self, *, user_initiated: bool) -> str:
         if self._vin is None:
@@ -237,7 +305,9 @@ class SaicVehicleProvider(VehicleProvider):
         vehicle = _select_vehicle(reply.vinList)
         identity = to_identity(vehicle)
         self._vin = identity.vin
-        self._sensors = SensorMap.from_config(model_config(vehicle))
+        self._sensors = SensorMap.from_config(
+            model_config(vehicle), tyre_bar_per_unit=self._tyre_bar_per_unit
+        )
         self._only_vehicle = len(reply.vinList) == 1
         return identity
 
@@ -272,11 +342,7 @@ async def _dispatch(api: SaicApi, vin: str, command: VehicleCommand) -> VehicleC
         case CommandType.CLIMATE_STOP:
             return await api.stop_ac(vin)
         case CommandType.SEAT_HEAT:
-            return await api.control_heated_seats(
-                vin,
-                left_side_level=_SEAT_ON_LEVEL if params.left else 0,
-                right_side_level=_SEAT_ON_LEVEL if params.right else 0,
-            )
+            raise AssertionError("envoyée siège par siège")
         case CommandType.REAR_WINDOW_HEAT:
             return await api.control_rear_window_heat(vin, enable=bool(params.on))
         case CommandType.FIND_CAR:

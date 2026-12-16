@@ -57,7 +57,7 @@ export function useConfirmedCommand() {
   const { data: preferences } = usePreferences()
   const [pending, setPending] = useState<CommandRequest | null>(null)
   const [open, setOpen] = useState(false)
-  const fanFirst = preferences?.fan_before_climate ?? true
+  const fanFirst = preferences?.fan_before_climate ?? false
   const prompt = pending && promptFor(pending, fanFirst)
 
   const run = (request: CommandRequest) => {
@@ -72,9 +72,13 @@ export function useConfirmedCommand() {
   const sheet = prompt && pending && (
     <Sheet open={open} onOpenChange={setOpen} title={prompt.title} description={prompt.description}>
       <div className="mt-7 grid gap-2.5 lg:grid-cols-2">
+        {/* Premier dans l'ordre du focus : une touche Entrée de trop ne déverrouille rien. */}
+        <Button className="order-2 lg:order-1" onClick={() => setOpen(false)}>
+          Annuler
+        </Button>
         <Button
           variant="primary"
-          className="lg:order-2"
+          className="order-1 lg:order-2"
           disabled={busy}
           onClick={() => {
             setOpen(false)
@@ -83,7 +87,6 @@ export function useConfirmedCommand() {
         >
           {prompt.action}
         </Button>
-        <Button onClick={() => setOpen(false)}>Annuler</Button>
       </div>
     </Sheet>
   )

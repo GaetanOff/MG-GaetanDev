@@ -62,7 +62,19 @@ def test_real_mg3_reading_is_converted() -> None:
     assert status.interior_temp_c == 26
     assert status.journey_km == 17.0
     assert status.climate is Climate.OFF
-    # 70 = 35 PSI, conversion contrôlée sur MG3.
+    assert status.tyre_front_left_bar == 2.8
+
+
+def test_tyre_unit_can_be_corrected() -> None:
+    psi = SensorMap.from_config({}, tyre_bar_per_unit=0.0345)
+    status = to_status(
+        BasicVehicleStatus(mileage=100, frontLeftTyrePressure=70),
+        None,
+        int(time.time()),
+        source=ReadSource.LIVE,
+        sensors=psi,
+        now=NOW,
+    )
     assert status.tyre_front_left_bar == pytest.approx(2.41, abs=0.01)
 
 
@@ -99,6 +111,19 @@ def test_impossible_date_is_rejected(timestamp: int) -> None:
         convert(at=timestamp)
 
 
+@pytest.mark.parametrize("mileage", [65535, 16_777_215, 2**31 - 2])
+def test_impossible_odometer_is_unknown(mileage: int) -> None:
+    """Le reste du relevé, dont le verrouillage, garde sa valeur."""
+    status = convert(mileage=mileage)
+    assert status.odometer_km is None
+    assert status.locked is True
+
+
+def test_empty_gauge_is_unknown() -> None:
+    assert convert(fuelLevelPrc=0).fuel_pct is None
+    assert convert(fuelLevelPrc=1).fuel_pct == 1
+
+
 def test_slight_clock_skew_is_tolerated() -> None:
     ahead = NOW + timedelta(minutes=2)
     assert convert(at=int(ahead.timestamp())).captured_at <= NOW
@@ -107,6 +132,13 @@ def test_slight_clock_skew_is_tolerated() -> None:
 def test_position() -> None:
     status = convert(gps(44841200, -569500))
     assert (status.latitude, status.longitude) == (44.8412, -0.5695)
+
+
+def test_cached_position_is_dated_by_the_reading() -> None:
+    position = gps(44841200, -569500, status=None)
+    position.timeStamp = None
+    at = int(time.time()) - 3600
+    assert convert(position, at=at).position_at == datetime.fromtimestamp(at, tz=UTC)
 
 
 @pytest.mark.parametrize(
@@ -119,9 +151,10 @@ def test_invalid_position_is_dropped(position: GpsPosition) -> None:
 def test_identity() -> None:
     identity = to_identity(vin_info())
     assert identity.name == "MG3 Hybrid+"
+    assert identity.model_year is None
     evidence = {c.type: c.evidence for c in identity.commands}
     assert evidence[CommandType.UNLOCK] is Evidence.REPORTED
-    assert evidence[CommandType.CLIMATE_START] is Evidence.PARTIAL
+    assert evidence[CommandType.CLIMATE_START] is Evidence.REPORTED
     assert evidence[CommandType.FIND_CAR] is Evidence.UNVERIFIED
 
 

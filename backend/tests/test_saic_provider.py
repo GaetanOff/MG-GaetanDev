@@ -11,6 +11,7 @@ from mgc.providers.base import (
     CommandBusy,
     CommandRejected,
     InvalidCredentials,
+    ServerClockWrong,
     ServiceDown,
     SessionState,
     SessionTakenOver,
@@ -46,7 +47,7 @@ def clock() -> Clock:
 
 
 def make_provider(
-    gateway: FakeGateway, clock: Clock, *, password: str = PASSWORD, fan_first: bool = True
+    gateway: FakeGateway, clock: Clock, *, password: str = PASSWORD, fan_first: bool = False
 ) -> SaicVehicleProvider:
     session = SaicSession(
         SaicCredentials(USERNAME, password),
@@ -149,6 +150,64 @@ async def test_wrong_password_stops_everything(gateway: FakeGateway, clock: Cloc
     await provider.close()
 
 
+@pytest.mark.parametrize(
+    "outage",
+    [
+        (502, "Bad Gateway", "text/plain"),
+        (503, '{"code": 503, "message": "maintenance"}', "application/json"),
+        (200, "<html>maintenance</html>", "text/html"),
+        (500, "", "text/plain"),
+    ],
+)
+async def test_outage_during_login_is_not_a_refusal(
+    gateway: FakeGateway, clock: Clock, outage: tuple[int, str, str]
+) -> None:
+    """Une panne pendant le renouvellement du jeton ne doit pas condamner les identifiants."""
+    provider = make_provider(gateway, clock)
+    gateway.outage = outage
+    for _ in range(5):
+        with pytest.raises(ServiceDown):
+            await provider.read_cached()
+    gateway.outage = None
+    await provider.read_cached()
+    assert provider.session.state is SessionState.ACTIVE
+    await provider.close()
+
+
+async def test_wrong_clock_is_named_and_recovers(
+    gateway: FakeGateway, provider: SaicVehicleProvider
+) -> None:
+    """Même code 403 qu'une session perdue : ni l'application officielle, ni le mot de passe."""
+    await provider.read_cached()
+    gateway.clock_refused = True
+    for _ in range(4):
+        with pytest.raises(ServerClockWrong):
+            await provider.read_cached()
+    gateway.clock_refused = False
+    await provider.read_cached()
+    assert provider.session.state is SessionState.ACTIVE
+
+
+async def test_refused_login_is_retried_rarely(gateway: FakeGateway, clock: Clock) -> None:
+    provider = make_provider(gateway, clock, password="mauvais")
+
+    async def attempts() -> int:
+        before = gateway.refused_logins
+        for _ in range(5):
+            with pytest.raises(InvalidCredentials):
+                await provider.read_cached()
+        return gateway.refused_logins - before
+
+    assert await attempts() == 1
+    clock.advance(minutes=61)
+    assert await attempts() == 1, "un seul essai par heure"
+    clock.advance(minutes=61)
+    assert await attempts() == 0, "puis de plus en plus rarement"
+    clock.advance(hours=24)
+    assert await attempts() == 1
+    await provider.close()
+
+
 async def test_server_down(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
     await provider.read_cached()
     gateway.down = True
@@ -191,22 +250,46 @@ async def test_refusals_are_definite(
     assert accepted is False
 
 
-async def test_heat_starts_the_fan_first(
-    gateway: FakeGateway, provider: SaicVehicleProvider
-) -> None:
+async def test_refusal_quotes_mg(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
+    """Code 5 relevé sur MG3 : un refus certain, dont la raison doit être lisible."""
+    await provider.identify()
+    gateway.refuse_code = 5
+    gateway.refuse_message = (
+        "A restriction on your vehicle's remote functions has been detected. "
+        "Please visit a dealer. " + "x" * 400
+    )
+    with pytest.raises(CommandRejected) as caught:
+        await provider.execute(LOCK, ignore)
+    assert caught.value.outcome_unknown is False
+    assert "A restriction on your vehicle's remote functions" in caught.value.message
+    assert len(caught.value.message) <= 255, "doit tenir en base"
+
+    gateway.refuse_code = 8
+    with pytest.raises(CommandRejected, match="redémarrer la voiture") as caught:
+        await provider.execute(LOCK, ignore)
+    assert len(caught.value.message) <= 255
+
+
+async def test_fan_first_can_be_enabled(gateway: FakeGateway, clock: Clock) -> None:
     """Contournement MY25.5 : ventilation, réponse de la voiture, puis chaud."""
+    provider = make_provider(gateway, clock, fan_first=True)
     reply = await provider.execute(climate(ClimateMode.HEAT), ignore)
     assert [c["params"][19] for c in gateway.commands] == [1, 2]
-    assert gateway.commands[1]["params"][20] == 14
     assert reply.status is not None
     assert reply.status.climate is Climate.ON
-
-
-async def test_fan_first_can_be_disabled(gateway: FakeGateway, clock: Clock) -> None:
-    provider = make_provider(gateway, clock, fan_first=False)
-    await provider.execute(climate(ClimateMode.COOL), ignore)
-    assert [c["params"][19] for c in gateway.commands] == [2]
     await provider.close()
+
+
+async def test_heat_and_cool_spend_a_single_command(
+    gateway: FakeGateway, provider: SaicVehicleProvider
+) -> None:
+    """La commande simple, seule suivie d'effet sur MG3 : ventilation 2 et température."""
+    await provider.execute(climate(ClimateMode.COOL), ignore)
+    await provider.execute(climate(ClimateMode.HEAT), ignore)
+    assert [c["params"] for c in gateway.commands] == [
+        {19: 2, 20: 2, 255: 0},
+        {19: 2, 20: 16, 255: 0},
+    ]
 
 
 async def test_fan_and_defrost_are_single_commands(
@@ -215,6 +298,22 @@ async def test_fan_and_defrost_are_single_commands(
     await provider.execute(climate(ClimateMode.FAN), ignore)
     await provider.execute(climate(ClimateMode.DEFROST), ignore)
     assert [c["params"][19] for c in gateway.commands] == [1, 5]
+
+
+async def test_seats_go_one_by_one(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
+    def seats(left: bool, right: bool) -> VehicleCommand:
+        params = CommandParams(left=left, right=right)
+        return VehicleCommand(type=CommandType.SEAT_HEAT, params=params)
+
+    reply = await provider.execute(seats(True, True), ignore)
+    assert reply.status is not None
+    assert matches_expectation(seats(True, True), reply.status)
+    assert [c["params"] for c in gateway.commands] == [{17: 1, 255: 0}, {18: 1, 255: 0}]
+
+    await provider.execute(seats(True, False), ignore)
+    assert len(gateway.commands) == 3, "le siège déjà chaud n'est pas redemandé"
+    assert gateway.status["frontLeftSeatHeatLevel"] == 1
+    assert gateway.status["frontRightSeatHeatLevel"] == 0
 
 
 async def test_seats_and_rear_window(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:

@@ -14,12 +14,12 @@ export default defineConfig({
   projects: [
     {
       name: 'iphone-safari',
-      testMatch: 'demo.spec.ts',
+      testMatch: ['demo.spec.ts', 'pannes.spec.ts'],
       use: { ...devices['iPhone 15 Pro'], baseURL: DEMO },
     },
     {
       name: 'desktop-chrome',
-      testMatch: ['demo.spec.ts', 'offline.spec.ts'],
+      testMatch: ['demo.spec.ts', 'offline.spec.ts', 'pannes.spec.ts'],
       use: { ...devices['Desktop Chrome'], baseURL: DEMO },
     },
     {

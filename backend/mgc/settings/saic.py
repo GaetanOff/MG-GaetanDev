@@ -38,6 +38,7 @@ def build_provider(services: Services, credentials: SaicCredentials) -> SaicVehi
             takeover_pause=timedelta(seconds=settings.saic_takeover_pause_seconds),
         ),
         fan_before_climate=lambda: services.preferences.fan_before_climate,
+        tyre_bar_per_unit=settings.tyre_bar_per_unit,
     )
 
 

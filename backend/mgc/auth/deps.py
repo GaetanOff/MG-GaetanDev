@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ipaddress import IPv6Address, ip_address, ip_network
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -11,7 +12,7 @@ from mgc.auth.models import User, UserSession
 from mgc.auth.service import resolve_session
 from mgc.core.config import Settings
 from mgc.core.db import Db, utcnow
-from mgc.core.errors import Forbidden, Unauthorized
+from mgc.core.errors import AppError, Forbidden, Unauthorized
 
 CSRF_HEADER = "x-mgc-request"
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -91,5 +92,28 @@ async def require_user(auth: CurrentAuth) -> User:
 CurrentUser = Annotated[User, Depends(require_user)]
 
 
+class PasswordRequired(AppError):
+    status_code = 403
+    code = "password_required"
+    message = "Confirmez avec votre mot de passe."
+
+
+def require_recent_password(session: UserSession, *, enabled: bool) -> None:
+    """Protège un téléphone laissé déverrouillé, si le propriétaire l'a demandé."""
+    until = session.confirmed_until
+    if enabled and (until is None or until <= utcnow()):
+        raise PasswordRequired
+
+
 def client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    """Adresse du visiteur, ou son réseau /64 en IPv6 : un abonné y dispose de 2^64 adresses."""
+    host = request.client.host if request.client else ""
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return "unknown"
+    if isinstance(address, IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ip_network((address.packed[:8] + bytes(8), 64)))
+    return str(address)

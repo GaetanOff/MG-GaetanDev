@@ -14,6 +14,7 @@ import {
   type CommandParams,
   type CommandType,
   type Dashboard,
+  type DeviceSession,
   type JournalEntry,
   type JournalKind,
   type Notification,
@@ -24,12 +25,15 @@ import {
   type Trip,
   type User,
   del,
+  dropUnknown,
   get,
   isCommandActive,
   patch,
   post,
   put,
+  withField,
 } from '@/lib/api'
+import { usePasswordGate } from '@/lib/password-gate'
 
 const IDLE_REFRESH_MS = 60_000
 const BUSY_REFRESH_MS = 1_200
@@ -49,7 +53,11 @@ export const queryClient: QueryClient = new QueryClient({
       staleTime: 30_000,
       // Une erreur 4xx ne se corrige pas en insistant.
       retry: (count, error) =>
-        count < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
+        count < 2 &&
+        !(
+          error instanceof ApiError &&
+          ((error.status >= 400 && error.status < 500) || error.code === 'no_vehicle')
+        ),
     },
   },
 })
@@ -62,6 +70,7 @@ export const keys = {
   preferences: ['preferences'] as const,
   saic: ['saic'] as const,
   alarms: ['alarms'] as const,
+  sessions: ['sessions'] as const,
 }
 
 export function useUser() {
@@ -69,7 +78,7 @@ export function useUser() {
     queryKey: keys.user,
     queryFn: async () => {
       try {
-        return await get<User>('/auth/me')
+        return withField(await get<User>('/auth/me'), 'email')
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return null
         throw error
@@ -82,7 +91,7 @@ export function useUser() {
 export function useDashboard() {
   return useQuery({
     queryKey: keys.dashboard,
-    queryFn: () => get<Dashboard>('/vehicle'),
+    queryFn: async () => dropUnknown(withField(await get<Dashboard>('/vehicle'), 'connection')),
     refetchInterval: ({ state }) => {
       const data = state.data
       const busy = data?.connection.status === 'syncing' || isCommandActive(data?.active_command)
@@ -106,15 +115,23 @@ export interface CommandRequest {
 }
 
 /** Identifie un geste. Disponible aussi hors HTTPS, contrairement à crypto.randomUUID. */
-const newKey = () =>
+export const newKey = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 
 export function useSendCommand() {
   const client = useQueryClient()
   const { mutateAsync, isPending } = useMutation({
     // La clé accompagne le geste : si le réseau coupe, le renvoi ne lance pas de seconde commande.
-    mutationFn: ({ type, params = {}, key }: CommandRequest & { key: string }) =>
-      post<Command>('/commands', { type, params, confirmed: true, idempotency_key: key }),
+    mutationFn: async ({ type, params = {}, key }: CommandRequest & { key: string }) =>
+      withField(
+        await post<Command>('/commands', {
+          type,
+          params,
+          confirmed: true,
+          idempotency_key: key,
+        }),
+        'id',
+      ),
     retry: (count, error) => count < 2 && error instanceof ApiError && error.isOffline,
     retryDelay: 1_000,
     onSuccess: (command) => {
@@ -125,10 +142,30 @@ export function useSendCommand() {
       )
     },
   })
-  return {
-    isPending,
-    send: (request: CommandRequest) => mutateAsync({ ...request, key: newKey() }),
-  }
+  return { isPending, send: mutateAsync }
+}
+
+/**
+ * Cherche une commande dont la réponse s'est perdue. Elle n'est jamais renvoyée : un ordre qui
+ * part des minutes plus tard surprendrait. null : le serveur ne l'a jamais reçue.
+ */
+export function useLostCommand(key: string | null) {
+  return useQuery({
+    queryKey: ['lost-command', key],
+    queryFn: async () => {
+      try {
+        return await get<Command>(`/commands/by-key/${key}`)
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null
+        throw error
+      }
+    },
+    enabled: key !== null,
+    staleTime: Infinity,
+    networkMode: 'always',
+    retry: (_count, error) => !(error instanceof ApiError && error.status === 401),
+    retryDelay: 3_000,
+  })
 }
 
 export function useCommand(id: string | null) {
@@ -145,7 +182,7 @@ export function useCommand(id: string | null) {
 export const useStats = (range: StatsRange) =>
   useQuery({
     queryKey: ['stats', range],
-    queryFn: () => get<Stats>(`/stats?range=${range}`),
+    queryFn: async () => withField(await get<Stats>(`/stats?range=${range}`), 'trip_count'),
     placeholderData: (previous) => previous,
   })
 
@@ -167,13 +204,14 @@ export const useJournal = (kind: JournalKind | null) =>
       return get<JournalEntry[]>(`/history?${params}`)
     },
     initialPageParam: null as string | null,
-    getNextPageParam: (page) => (page.length < JOURNAL_PAGE ? undefined : page.at(-1)?.at),
+    getNextPageParam: (page) => (page.length < JOURNAL_PAGE ? undefined : page.at(-1)?.cursor),
   })
 
 export const useNotifications = () =>
   useQuery({
     queryKey: keys.notifications,
-    queryFn: () => get<{ unread: number; items: Notification[] }>('/notifications'),
+    queryFn: async () =>
+      withField(await get<{ unread: number; items: Notification[] }>('/notifications'), 'items'),
     refetchInterval: IDLE_REFRESH_MS,
   })
 
@@ -197,9 +235,10 @@ export const usePreferences = () =>
 
 export function useUpdatePreferences() {
   const client = useQueryClient()
+  const guard = usePasswordGate()
   return useMutation({
     mutationFn: (change: Partial<Preferences>) =>
-      patch<Preferences>('/settings/preferences', change),
+      guard(() => patch<Preferences>('/settings/preferences', change)),
     onMutate: async (change) => {
       await client.cancelQueries({ queryKey: keys.preferences })
       const previous = client.getQueryData<Preferences>(keys.preferences)
@@ -233,8 +272,9 @@ export function useConnectSaic() {
 
 export function useForgetSaic() {
   const client = useQueryClient()
+  const guard = usePasswordGate()
   return useMutation({
-    mutationFn: () => del<void>('/settings/saic'),
+    mutationFn: () => guard(() => del<void>('/settings/saic')),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: keys.saic })
       client.invalidateQueries({ queryKey: keys.dashboard })
@@ -255,6 +295,17 @@ export function useEnableAlarms() {
   return useMutation({
     mutationFn: () => post<AlarmSwitches>('/settings/alarms'),
     onSuccess: (switches) => client.setQueryData(keys.alarms, switches),
+  })
+}
+
+export const useDeviceSessions = () =>
+  useQuery({ queryKey: keys.sessions, queryFn: () => get<DeviceSession[]>('/auth/sessions') })
+
+export function useDisconnectDevice() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => del<void>(`/auth/sessions/${id}`),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.sessions }),
   })
 }
 

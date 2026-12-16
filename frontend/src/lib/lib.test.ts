@@ -2,9 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { niceTicks } from '@/components/charts'
 import { connectionNotice } from '@/components/connection-status'
 import { describeOpenings } from '@/components/vehicle/body-map'
-import type { Command, CommandStatus, Connection } from '@/lib/api'
+import { type Command, type CommandStatus, type Connection, type Dashboard, dropUnknown } from '@/lib/api'
 import { commandOutcome, statusTone } from '@/lib/commands'
-import { formatAgo, formatDay, formatKm, formatMoment } from '@/lib/format'
+import {
+  formatAgo,
+  formatDay,
+  formatKm,
+  formatLongMonth,
+  formatMoment,
+  formatShortDay,
+} from '@/lib/format'
 
 const now = new Date('2026-12-16T18:00:00')
 
@@ -15,10 +22,17 @@ describe('dates', () => {
     expect(formatMoment('2026-12-12T08:05:00', now)).toBe('le 12 décembre à 08:05')
   })
 
+  it('garde le jour du calendrier d’une date sans heure, quel que soit le fuseau', () => {
+    expect(formatShortDay('2026-11-17')).toBe('17 nov.')
+    expect(formatLongMonth('2025-12-01')).toBe('décembre 2025')
+  })
+
   it('arrondit l’ancienneté vers le bas', () => {
     expect(formatAgo('2026-12-16T17:59:40', now.getTime())).toBe("à l'instant")
     expect(formatAgo('2026-12-16T16:01:00', now.getTime())).toBe('il y a 1 h')
     expect(formatAgo('2026-12-13T18:00:00', now.getTime())).toBe('il y a 3 jours')
+    expect(formatAgo('2026-12-15T17:00:00', now.getTime())).toBe('hier')
+    expect(formatAgo('2026-12-14T20:00:00', now.getTime())).toBe('il y a 2 jours')
   })
 
   it('garde le dixième pour les petites distances', () => {
@@ -54,6 +68,14 @@ describe('ouvertures', () => {
     expect(describeOpenings({ ...closed, door_driver: true, boot: true }).text).toBe(
       'Porte conducteur et coffre ouverts',
     )
+  })
+})
+
+describe('valeurs inconnues', () => {
+  it('traite null comme une absence, jamais comme « faux »', () => {
+    const vehicle = { values: { locked: null, fuel_pct: 0, boot: false } }
+    const cleaned = dropUnknown({ vehicle } as unknown as Dashboard)
+    expect(cleaned.vehicle?.values).toEqual({ fuel_pct: 0, boot: false })
   })
 })
 

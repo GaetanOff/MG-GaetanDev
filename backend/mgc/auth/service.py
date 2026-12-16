@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import secrets
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from weakref import WeakKeyDictionary
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -11,12 +14,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mgc.auth.models import User, UserSession
 from mgc.core.config import Settings
 from mgc.core.crypto import sha256_hex
-from mgc.core.errors import AppError
+from mgc.core.errors import AppError, TooManyRequests
+from mgc.notifications.models import PushSubscription
 
 MIN_PASSWORD_LENGTH = 12
 _TOUCH_INTERVAL = timedelta(minutes=10)
 
 _hasher = PasswordHasher()
+# Chaque calcul occupe un cœur et 64 Mo : deux à la fois, hors de la boucle d'événements.
+_CONCURRENT_HASHES = 2
+_MAX_WAITING = 20
+_waiting = 0
+_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
 # Vérifié quand le compte n'existe pas, pour que la réponse prenne le même temps.
 _DUMMY_HASH = _hasher.hash(secrets.token_hex(16))
 
@@ -25,6 +34,14 @@ class WrongCredentials(AppError):
     status_code = 401
     code = "wrong_credentials"
     message = "Adresse ou mot de passe incorrect."
+
+
+class WrongPassword(AppError):
+    """La session reste valable : ce n'est pas un 401, qui renverrait à la connexion."""
+
+    status_code = 422
+    code = "wrong_password"
+    message = "Le mot de passe est incorrect."
 
 
 class WeakPassword(AppError):
@@ -37,9 +54,42 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
+# Bases des mots de passe longs les plus courants dans les fuites publiques.
+_COMMON = (
+    "password",
+    "motdepasse",
+    "azerty",
+    "qwerty",
+    "qwertz",
+    "123456",
+    "abcdef",
+    "iloveyou",
+    "jetaime",
+    "administrateur",
+    "administrator",
+    "bienvenue",
+    "welcome",
+    "soleil",
+    "doudou",
+    "mgcompanion",
+)
+
+
+def _is_guessable(password: str) -> bool:
+    """Trop peu de caractères différents, ou un mot courant à peine allongé."""
+    plain = "".join(char for char in password.lower() if char.isalnum())
+    if len(set(plain)) < 6:
+        return True
+    for word in _COMMON:
+        plain = plain.replace(word, "")
+    return len(set(plain)) < 5
+
+
 def hash_password(password: str) -> str:
     if len(password) < MIN_PASSWORD_LENGTH:
         raise WeakPassword
+    if _is_guessable(password):
+        raise WeakPassword("Ce mot de passe est trop facile à deviner.")
     return _hasher.hash(password)
 
 
@@ -51,12 +101,27 @@ def verify_password(password_hash: str | None, password: str) -> bool:
     return password_hash is not None
 
 
+async def _compute[T](function: Callable[..., T], *args: object) -> T:
+    """Exécute un calcul Argon2 sans figer le reste de l'application."""
+    global _waiting
+    if _waiting >= _MAX_WAITING:
+        raise TooManyRequests(5)
+    slots = _slots.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(_CONCURRENT_HASHES))
+    _waiting += 1
+    try:
+        async with slots:
+            return await asyncio.to_thread(function, *args)
+    finally:
+        _waiting -= 1
+
+
 async def authenticate(db: AsyncSession, email: str, password: str) -> User:
     user = await db.scalar(select(User).where(User.email == normalize_email(email)))
-    if not verify_password(user.password_hash if user else None, password) or user is None:
+    stored = user.password_hash if user else None
+    if not await _compute(verify_password, stored, password) or user is None:
         raise WrongCredentials
     if user.password_hash and _hasher.check_needs_rehash(user.password_hash):
-        user.password_hash = _hasher.hash(password)
+        user.password_hash = await _compute(_hasher.hash, password)
     return user
 
 
@@ -64,7 +129,25 @@ async def has_user(db: AsyncSession) -> bool:
     return bool(await db.scalar(select(func.count()).select_from(User)))
 
 
-async def open_session(db: AsyncSession, user: User, settings: Settings, now: datetime) -> str:
+_DEVICES = (
+    ("iphone", "iPhone"),
+    ("ipad", "iPad"),
+    ("android", "Android"),
+    ("windows", "Windows"),
+    ("macintosh", "Mac"),
+    ("linux", "Linux"),
+)
+
+
+def device_name(user_agent: str | None) -> str:
+    """Type d'appareil. Le reste de l'en-tête n'est pas conservé."""
+    agent = (user_agent or "").lower()
+    return next((name for mark, name in _DEVICES if mark in agent), "Appareil inconnu")
+
+
+async def open_session(
+    db: AsyncSession, user: User, settings: Settings, now: datetime, *, user_agent: str | None
+) -> str:
     """Crée une session et renvoie son jeton. Seule son empreinte est stockée."""
     await db.execute(delete(UserSession).where(UserSession.expires_at <= now))
     token = secrets.token_urlsafe(32)
@@ -75,6 +158,7 @@ async def open_session(db: AsyncSession, user: User, settings: Settings, now: da
             created_at=now,
             last_seen_at=now,
             expires_at=now + timedelta(days=settings.session_idle_days),
+            device=device_name(user_agent),
         )
     )
     await db.commit()
@@ -109,14 +193,31 @@ async def close_session(db: AsyncSession, token: str) -> None:
     await db.commit()
 
 
+async def check_password(user: User, password: str) -> None:
+    if not await _compute(verify_password, user.password_hash, password):
+        raise WrongPassword
+
+
 async def change_password(
     db: AsyncSession, user: User, session: UserSession, current: str, new: str
 ) -> None:
     """Change le mot de passe et ferme toutes les autres sessions."""
-    if not verify_password(user.password_hash, current):
-        raise WrongCredentials("Le mot de passe actuel est incorrect.")
-    user.password_hash = hash_password(new)
+    await check_password(user, current)
+    user.password_hash = await _compute(hash_password, new)
+    await close_other_sessions(db, session)
+
+
+async def close_other_sessions(db: AsyncSession, session: UserSession) -> None:
+    """Déconnecte les autres appareils, et coupe leurs notifications."""
     await db.execute(
-        delete(UserSession).where(UserSession.user_id == user.id, UserSession.id != session.id)
+        delete(UserSession).where(
+            UserSession.user_id == session.user_id, UserSession.id != session.id
+        )
+    )
+    # Abonnements d'avant leur rattachement à une session : l'appareil se réabonne à l'ouverture.
+    await db.execute(
+        delete(PushSubscription).where(
+            PushSubscription.user_id == session.user_id, PushSubscription.session_id.is_(None)
+        )
     )
     await db.commit()

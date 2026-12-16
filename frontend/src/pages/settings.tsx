@@ -7,7 +7,7 @@ import { Field, SwitchRow } from '@/components/ui/controls'
 import { Sheet } from '@/components/ui/sheet'
 import { PageTitle, SectionTitle, Skeleton } from '@/components/ui/states'
 import { type AlarmSwitches, type Preferences, type User, post } from '@/lib/api'
-import { formatDayMonth } from '@/lib/format'
+import { formatDayMonth, formatMoment } from '@/lib/format'
 import {
   type PushSupport,
   getPushSupport,
@@ -21,6 +21,8 @@ import {
   useConnectSaic,
   useDashboard,
   useDemoScenario,
+  useDeviceSessions,
+  useDisconnectDevice,
   useEnableAlarms,
   useForgetSaic,
   usePreferences,
@@ -328,7 +330,9 @@ function MgAlarms() {
 
 const PUSH_TEXT: Record<PushSupport, string> = {
   ready: 'Recevez les alertes sur cet appareil, même application fermée.',
-  subscribed: 'Cet appareil reçoit les alertes.',
+  subscribed: 'Cet appareil est inscrit sur votre serveur et reçoit les alertes.',
+  unconfirmed:
+    "Votre serveur n'a pas confirmé l'inscription de cet appareil : il ne reçoit peut-être pas les alertes.",
   denied:
     "Les notifications sont bloquées pour cette application. Réautorisez-les dans les réglages de l'appareil.",
   'install-first':
@@ -378,7 +382,7 @@ function PushRow() {
     <>
       <p className="text-sm text-muted">{PUSH_TEXT[support]}</p>
       <div className="mt-3 flex gap-2.5 empty:hidden">
-        {support === 'ready' && (
+        {(support === 'ready' || support === 'unconfirmed') && (
           <Button
             variant="primary"
             pending={pending}
@@ -423,8 +427,8 @@ function VehicleSection() {
       <div className="divide-y divide-line">
         <SwitchRow
           label="Ventiler avant de chauffer ou refroidir"
-          hint="Sur les MG3 en logiciel 25.5, la climatisation lancée seule s'allume sans souffler."
-          checked={preferences?.fan_before_climate ?? true}
+          hint="À activer seulement si la climatisation s'allume sans souffler. Consomme une commande de plus."
+          checked={preferences?.fan_before_climate ?? false}
           disabled={!preferences}
           onChange={(value) => save({ fan_before_climate: value })}
         />
@@ -470,10 +474,71 @@ function AccountSection({ user }: { user: User }) {
         )}
         <Button onClick={logout}>Se déconnecter</Button>
       </div>
+      {user.mode === 'live' && <AskPassword />}
+      {user.mode === 'live' && <Devices />}
       <Sheet open={changing} onOpenChange={setChanging} title="Changer le mot de passe">
         <PasswordForm onDone={() => setChanging(false)} />
       </Sheet>
     </Section>
+  )
+}
+
+function AskPassword() {
+  const { data: preferences } = usePreferences()
+  const update = useUpdatePreferences()
+  return (
+    <div className="mt-4 border-y border-line">
+      <SwitchRow
+        label="Mot de passe pour déverrouiller"
+        hint="Demandé aussi pour retirer le compte MG. Valable 5 minutes après chaque saisie."
+        checked={preferences?.ask_password ?? false}
+        disabled={!preferences || update.isPending}
+        onChange={(value) =>
+          update.mutate({ ask_password: value }, { onError: (error) => toast.error(message(error)) })
+        }
+      />
+    </div>
+  )
+}
+
+function Devices() {
+  const { data } = useDeviceSessions()
+  const disconnect = useDisconnectDevice()
+  if (!data) return null
+  return (
+    <div className="mt-7">
+      <h3 className="font-medium">Appareils connectés</h3>
+      <p className="mt-0.5 text-sm text-muted">
+        Déconnecter un appareil perdu coupe aussi ses notifications.
+      </p>
+      <ul className="mt-2 divide-y divide-line">
+        {data.map((session) => (
+          <li key={session.id} className="flex items-center justify-between gap-4 py-3">
+            <span>
+              {session.device}
+              <span className="block text-sm text-muted">
+                {session.current ? 'Cet appareil' : `Vu ${formatMoment(session.last_seen_at)}`}
+                {session.notifications && ' · reçoit les alertes'}
+              </span>
+            </span>
+            {!session.current && (
+              <Button
+                aria-label={`Déconnecter ${session.device}`}
+                disabled={disconnect.isPending}
+                onClick={() =>
+                  disconnect.mutate(session.id, {
+                    onSuccess: () => toast.success('Appareil déconnecté.'),
+                    onError: (error) => toast.error(message(error)),
+                  })
+                }
+              >
+                Déconnecter
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 

@@ -12,6 +12,7 @@ import { VehicleStage } from '@/components/vehicle/vehicle-stage'
 import type { ClimateState, Dashboard, Vehicle } from '@/lib/api'
 import { useCommandCenter } from '@/lib/command-center'
 import { formatAgo, formatInt, formatMoment, formatTenth } from '@/lib/format'
+import { useNow, useServerLink } from '@/lib/freshness'
 import { useAppConfig, useDashboard, usePreferences } from '@/lib/queries'
 
 const CLIMATE: Record<ClimateState, string> = {
@@ -30,11 +31,17 @@ export function DashboardPage() {
 
 function DashboardView({ dashboard: { connection, vehicle } }: { dashboard: Dashboard }) {
   const { flash } = useCommandCenter()
+  const { lost } = useServerLink()
   if (!vehicle) return <NoVehicle dashboard={connection} />
 
   const notice = connectionNotice(connection)
   const { locked, climate } = vehicle.values
-  const dimmed = connection.status === 'unavailable' || connection.status === 'error'
+  const unlinked = connection.status === 'not_configured'
+  const dimmed =
+    lost ||
+    unlinked ||
+    connection.status === 'unavailable' ||
+    connection.status === 'error'
 
   return (
     <>
@@ -67,7 +74,7 @@ function DashboardView({ dashboard: { connection, vehicle } }: { dashboard: Dash
       <div className="mt-3 lg:mt-0">
         <Range vehicle={vehicle} />
       </div>
-      <QuickActions vehicle={vehicle} />
+      <QuickActions vehicle={vehicle} unavailable={unlinked} />
       <Details vehicle={vehicle} />
     </>
   )
@@ -84,7 +91,7 @@ function Range({ vehicle }: { vehicle: Vehicle }) {
   )
 }
 
-function QuickActions({ vehicle }: { vehicle: Vehicle }) {
+function QuickActions({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boolean }) {
   const { run, busy, sheet } = useConfirmedCommand()
   const locked = vehicle.values.locked ?? false
   const className =
@@ -95,7 +102,7 @@ function QuickActions({ vehicle }: { vehicle: Vehicle }) {
         <button
           type="button"
           className={className}
-          disabled={busy}
+          disabled={busy || unavailable}
           onClick={() => run({ type: locked ? 'unlock' : 'lock' })}
         >
           {locked ? <LockOpen className="size-5.5" aria-hidden /> : <Lock className="size-5.5" aria-hidden />}
@@ -184,6 +191,7 @@ interface OpeningsSummaryProps {
 }
 
 function OpeningsSummary({ id, vehicle, openings }: OpeningsSummaryProps) {
+  const now = useNow()
   return (
     <span className="min-w-0">
       <span id={id} className={clsx('block', openings.open && 'text-warn')}>
@@ -191,7 +199,7 @@ function OpeningsSummary({ id, vehicle, openings }: OpeningsSummaryProps) {
       </span>
       {vehicle.doors_observed_at && (
         <span className="mt-0.5 block text-sm text-muted">
-          Relevé {formatAgo(vehicle.doors_observed_at)}
+          Relevé {formatAgo(vehicle.doors_observed_at, now)}
         </span>
       )}
     </span>

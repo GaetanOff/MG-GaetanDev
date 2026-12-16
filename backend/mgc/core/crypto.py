@@ -28,13 +28,13 @@ class SecretBox:
         return base64.urlsafe_b64encode(_VERSION + nonce + ciphertext).decode()
 
     def decrypt(self, token: str, *, context: str) -> str:
-        raw = base64.urlsafe_b64decode(token)
-        if raw[:1] != _VERSION:
-            raise SecretDecryptionError("version de chiffrement inconnue")
-        nonce, ciphertext = raw[1 : 1 + _NONCE_SIZE], raw[1 + _NONCE_SIZE :]
         try:
+            raw = base64.urlsafe_b64decode(token)
+            if raw[:1] != _VERSION:
+                raise SecretDecryptionError("version de chiffrement inconnue")
+            nonce, ciphertext = raw[1 : 1 + _NONCE_SIZE], raw[1 + _NONCE_SIZE :]
             return self._aead.decrypt(nonce, ciphertext, context.encode()).decode()
-        except InvalidTag as exc:
+        except (InvalidTag, ValueError) as exc:
             raise SecretDecryptionError("clé maîtresse incorrecte ou donnée altérée") from exc
 
 

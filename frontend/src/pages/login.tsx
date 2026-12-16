@@ -58,6 +58,11 @@ function useSignIn(siteKey: string | null) {
     setError(null)
     try {
       const user = await post<User>(path, { ...body, ...turnstile.payload })
+      if (siteKey) {
+        // Repart d'une page neuve : le script de Cloudflare ne reste pas en mémoire ensuite.
+        window.location.replace('/')
+        return
+      }
       client.setQueryData(keys.user, user)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'La connexion a échoué.')

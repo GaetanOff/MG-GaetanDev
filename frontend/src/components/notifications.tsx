@@ -21,7 +21,7 @@ export function NotificationsButton() {
   return (
     <>
       <IconButton
-        label={unread > 0 ? `Notifications, ${unread} non lues` : 'Notifications'}
+        label={unread > 0 ? `Notifications, ${unread} non lue${unread > 1 ? 's' : ''}` : 'Notifications'}
         onClick={() => setOpen(true)}
       >
         <Bell className="size-5.5" aria-hidden />

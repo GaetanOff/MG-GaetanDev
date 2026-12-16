@@ -9,7 +9,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,9 +33,12 @@ from mgc.vehicle.service import VehicleService
 logger = logging.getLogger(__name__)
 
 VERIFY_DELAYS_SECONDS = (4.0, 8.0, 12.0)
+# La voiture date ses états à la seconde, avec sa propre horloge.
+_CLOCK_TOLERANCE = timedelta(seconds=30)
 
 _UNCONFIRMED = "La voiture n'a pas confirmé. Vérifiez son état avant de recommencer."
 _INTERRUPTED = "Le serveur a redémarré pendant la commande. Vérifiez l'état de la voiture."
+_LOST = "Le suivi de la commande a été perdu. Vérifiez l'état de la voiture."
 
 _LABELS = {
     CommandType.LOCK: "Verrouillage",
@@ -68,30 +71,36 @@ class CommandService:
         notifier: Notifier,
         *,
         verify_delays: Sequence[float] = VERIFY_DELAYS_SECONDS,
+        grace_seconds: float = 12,
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._sessions = sessions
         self._vehicles = vehicles
         self._notifier = notifier
         self._verify_delays = verify_delays
+        self._grace_seconds = grace_seconds
         self._clock = clock
         self._submit_lock = asyncio.Lock()
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks: dict[uuid.UUID, asyncio.Task[None] | None] = {}
 
     async def recover(self) -> None:
         """Au démarrage, clôt les commandes interrompues : leur effet est inconnu."""
         async with self._sessions() as db:
-            await db.execute(
-                update(Command)
-                .where(Command.status.in_(ACTIVE_STATUSES))
-                .values(
-                    status=CommandStatus.UNCONFIRMED,
-                    error_code="interrupted",
-                    detail=_INTERRUPTED,
-                    finished_at=self._clock(),
-                )
+            await self._close_untracked(db, _INTERRUPTED)
+
+    async def _close_untracked(self, db: AsyncSession, detail: str) -> None:
+        """Clôt les commandes que plus aucune tâche ne suit. Elles bloqueraient les autres."""
+        await db.execute(
+            update(Command)
+            .where(Command.status.in_(ACTIVE_STATUSES), Command.id.not_in(self._tasks))
+            .values(
+                status=CommandStatus.UNCONFIRMED,
+                error_code="interrupted",
+                detail=detail,
+                finished_at=self._clock(),
             )
-            await db.commit()
+        )
+        await db.commit()
 
     async def submit(
         self,
@@ -115,35 +124,73 @@ class CommandService:
                     Command.user_id == user_id, Command.idempotency_key == idempotency_key
                 )
             )
+            params = command.params.model_dump(mode="json", exclude_none=True)
             if existing is not None:
+                if (existing.type, existing.params) != (command.type.value, params):
+                    raise Conflict(
+                        "Cette demande a déjà servi à une autre commande.",
+                        code="idempotency_key_reused",
+                    )
                 return existing
             vehicle = await self._vehicles.require_vehicle(db)
-            if command.type.value not in {c["type"] for c in vehicle.commands}:
-                raise CommandUnavailable
+            _check_available(command, vehicle)
             if await self.active(db, vehicle) is not None:
                 raise Conflict("Une commande est déjà en cours.", code="command_in_progress")
             row = Command(
+                id=uuid.uuid4(),
                 vehicle_id=vehicle.id,
                 user_id=user_id,
                 idempotency_key=idempotency_key,
                 type=command.type,
-                params=command.params.model_dump(mode="json", exclude_none=True),
+                params=params,
             )
             db.add(row)
-            await db.commit()
+            self._tasks[row.id] = None
+            try:
+                await db.commit()
+            except BaseException:
+                del self._tasks[row.id]
+                raise
 
-        task = asyncio.create_task(self._run(row.id, command, provider))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        command_id = row.id
+        task = asyncio.create_task(self._run(command_id, command, provider))
+        self._tasks[command_id] = task
+        task.add_done_callback(lambda _: self._tasks.pop(command_id, None))
         return row
 
     async def active(self, db: AsyncSession, vehicle: Vehicle) -> Command | None:
-        return await db.scalar(
+        command = await db.scalar(
             select(Command)
             .where(Command.vehicle_id == vehicle.id, Command.status.in_(ACTIVE_STATUSES))
             .order_by(Command.created_at.desc())
             .limit(1)
         )
+        if command is None or command.id in self._tasks:
+            return command
+        # Sa tâche s'est arrêtée sans pouvoir écrire son issue, par exemple base coupée.
+        await self._close_untracked(db, _LOST)
+        return None
+
+    async def read(self, db: AsyncSession, command_id: uuid.UUID) -> Command | None:
+        command = await db.get(Command, command_id)
+        if (
+            command is not None
+            and command.status in ACTIVE_STATUSES
+            and command.id not in self._tasks
+        ):
+            await self._close_untracked(db, _LOST)
+            await db.refresh(command)
+        return command
+
+    async def find(
+        self, db: AsyncSession, user_id: uuid.UUID, idempotency_key: str
+    ) -> Command | None:
+        command_id = await db.scalar(
+            select(Command.id).where(
+                Command.user_id == user_id, Command.idempotency_key == idempotency_key
+            )
+        )
+        return None if command_id is None else await self.read(db, command_id)
 
     async def confirmed_types(self, db: AsyncSession, vehicle: Vehicle) -> dict[str, datetime]:
         """Commandes déjà confirmées sur cette voiture, avec la dernière date."""
@@ -155,9 +202,13 @@ class CommandService:
         return {type_: at for type_, at in rows if at is not None}
 
     async def shutdown(self) -> None:
-        for task in self._tasks:
+        tasks = [task for task in self._tasks.values() if task is not None]
+        if tasks:
+            # Laisse la commande en cours se conclure, plutôt que de perdre son issue.
+            await asyncio.wait(tasks, timeout=self._grace_seconds)
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _run(
         self, command_id: uuid.UUID, command: VehicleCommand, provider: VehicleProvider
@@ -167,8 +218,9 @@ class CommandService:
                 command_id, status=CommandStatus.PROCESSING, accepted_at=self._clock()
             )
 
+        sent_at = self._clock()
         try:
-            await self._update(command_id, status=CommandStatus.SENT, sent_at=self._clock())
+            await self._update(command_id, status=CommandStatus.SENT, sent_at=sent_at)
             replied = False
             try:
                 reply = await provider.execute(command, accepted)
@@ -183,16 +235,28 @@ class CommandService:
                     if matches_expectation(command, reply.status):
                         await self._finish(command_id, command, CommandStatus.CONFIRMED)
                         return
-            status = await self._verify(command, provider, replied=replied)
+            status = await self._verify(command, provider, sent_at=sent_at, replied=replied)
             await self._finish(command_id, command, status)
         except Exception:
             logger.exception("command_crashed", extra={"command": command.type})
-            await self._finish(command_id, command, CommandStatus.UNCONFIRMED)
+            try:
+                await self._finish(command_id, command, CommandStatus.UNCONFIRMED)
+            except Exception:
+                # Base injoignable : la commande sera close à la prochaine lecture.
+                logger.exception("command_outcome_not_saved", extra={"command": command.type})
 
     async def _verify(
-        self, command: VehicleCommand, provider: VehicleProvider, *, replied: bool
+        self,
+        command: VehicleCommand,
+        provider: VehicleProvider,
+        *,
+        sent_at: datetime,
+        replied: bool,
     ) -> CommandStatus:
-        """Relit l'état jusqu'à le voir changer."""
+        """Relit l'état jusqu'à le voir changer.
+
+        MG renvoie parfois un état ancien : il ne prouve rien sur une commande plus récente.
+        """
         if command.type is CommandType.FIND_CAR:
             return CommandStatus.RECEIVED if replied else CommandStatus.UNCONFIRMED
         observable = False
@@ -203,6 +267,9 @@ class CommandService:
             except ProviderError:
                 continue
             await self._vehicles.record_status(status)
+            if status.captured_at < sent_at - _CLOCK_TOLERANCE:
+                observable = True
+                continue
             match = matches_expectation(command, status)
             if match:
                 return CommandStatus.CONFIRMED
@@ -246,6 +313,15 @@ class CommandService:
         async with self._sessions() as db:
             await db.execute(update(Command).where(Command.id == command_id).values(**values))
             await db.commit()
+
+
+def _check_available(command: VehicleCommand, vehicle: Vehicle) -> None:
+    capability = next((c for c in vehicle.commands if c["type"] == command.type.value), None)
+    if capability is None:
+        raise CommandUnavailable
+    modes = capability.get("modes")
+    if modes is not None and command.params.mode not in modes:
+        raise CommandUnavailable
 
 
 def _check_params(command: VehicleCommand) -> None:

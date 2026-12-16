@@ -99,6 +99,8 @@ export interface Command {
 export interface CommandCapability {
   type: CommandType
   evidence: 'reported' | 'partial' | 'unverified'
+  /** Modes de climatisation proposés. null : tous. */
+  modes: ClimateMode[] | null
   confirmed_at: string | null
 }
 
@@ -161,6 +163,8 @@ export interface JournalEntry {
   id: string
   kind: JournalKind
   at: string
+  /** À renvoyer pour lire la suite. */
+  cursor: string
   trip: Trip | null
   command: Command | null
   event: { type: string; title: string; body: string } | null
@@ -184,6 +188,7 @@ export interface Preferences {
   notify_vehicle_start: boolean
   fan_before_climate: boolean
   show_hybrid_battery: boolean
+  ask_password: boolean
 }
 
 /** Alertes activées chez MG. null : type absent sur cette voiture. */
@@ -208,6 +213,16 @@ export interface SaicAccount {
   session: 'active' | 'idle' | 'paused' | 'invalid_credentials' | 'not_configured'
 }
 
+/** Appareil connecté à l'application. */
+export interface DeviceSession {
+  id: string
+  device: string
+  created_at: string
+  last_seen_at: string
+  current: boolean
+  notifications: boolean
+}
+
 export interface User {
   email: string
   mode: AppMode
@@ -225,6 +240,12 @@ export class ApiError extends Error {
 
   get isOffline() {
     return this.code === 'offline'
+  }
+
+  /** La demande a pu être exécutée : la réponse s'est perdue, ou n'est pas celle du serveur. */
+  get isOutcomeUnknown() {
+    return this.isOffline || this.code === 'internal_error' || this.code === 'bad_response' ||
+      (this.status >= 500 && this.code === 'http_error')
   }
 }
 
@@ -247,15 +268,39 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     throw new ApiError(0, 'offline', 'Votre serveur est injoignable. Vérifiez votre connexion.')
   }
   if (response.status === 204) return undefined as T
-  const payload = await response.json().catch(() => null)
+  const payload: unknown = await response.json().catch(() => undefined)
   if (!response.ok) {
+    const error = (payload as { error?: { code?: string; message?: string } } | null)?.error
     throw new ApiError(
       response.status,
-      payload?.error?.code ?? 'http_error',
-      payload?.error?.message ?? 'La demande a échoué. Réessayez.',
+      error?.code ?? 'http_error',
+      error?.message ?? 'La demande a échoué. Réessayez.',
     )
   }
+  // Une page de maintenance ou de connexion du proxy arrive en 200, mais ce n'est pas une réponse.
+  if (typeof payload !== 'object' || payload === null) throw unreadable(response.status)
   return payload as T
+}
+
+const unreadable = (status: number) =>
+  new ApiError(
+    status,
+    'bad_response',
+    'Réponse illisible. Votre serveur ou son proxy est peut-être en maintenance.',
+  )
+
+/** Vérifie la présence d'un champ indispensable avant d'afficher quoi que ce soit. */
+export function withField<T extends object>(payload: T, field: keyof T): T {
+  if (!(field in payload)) throw unreadable(200)
+  return payload
+}
+
+/** Une valeur nulle et une valeur absente disent la même chose : la voiture ne la donne pas. */
+export function dropUnknown(dashboard: Dashboard): Dashboard {
+  const { vehicle } = dashboard
+  if (!vehicle) return dashboard
+  const known = Object.entries(vehicle.values ?? {}).filter(([, value]) => value != null)
+  return { ...dashboard, vehicle: { ...vehicle, values: Object.fromEntries(known) } }
 }
 
 export const get = <T>(path: string) => request<T>('GET', path)
