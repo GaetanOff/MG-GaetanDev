@@ -7,7 +7,7 @@ import contextlib
 import hmac
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
@@ -70,9 +70,7 @@ class Connection(BaseModel):
 
 class CommandView(BaseModel):
     type: str
-    evidence: str
     modes: list[str] | None
-    confirmed_at: datetime | None
 
 
 class VehicleView(BaseModel):
@@ -410,7 +408,7 @@ class VehicleService:
             connection.status = ConnectionStatus.STALE
         return connection
 
-    def view(self, vehicle: Vehicle, *, confirmed: Mapping[str, datetime]) -> VehicleView:
+    def view(self, vehicle: Vehicle) -> VehicleView:
         return VehicleView(
             name=vehicle.name,
             model_year=vehicle.model_year,
@@ -421,12 +419,7 @@ class VehicleService:
             doors_observed_at=observed_at(vehicle, *_DOOR_FIELDS),
             locked_observed_at=observed_at(vehicle, "locked"),
             commands=[
-                CommandView(
-                    type=command["type"],
-                    evidence=command["evidence"],
-                    modes=command.get("modes"),
-                    confirmed_at=confirmed.get(command["type"]),
-                )
+                CommandView(type=command["type"], modes=command.get("modes"))
                 for command in vehicle.commands
             ],
         )

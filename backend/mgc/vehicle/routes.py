@@ -28,9 +28,7 @@ async def read_vehicle(services: AppServices, db: Db) -> DashboardOut:
     active = await services.commands.active(db, vehicle)
     return DashboardOut(
         connection=services.vehicles.connection(vehicle),
-        vehicle=services.vehicles.view(
-            vehicle, confirmed=await services.commands.confirmed_types(db, vehicle)
-        ),
+        vehicle=services.vehicles.view(vehicle),
         active_command=CommandOut.model_validate(active) if active else None,
     )
 

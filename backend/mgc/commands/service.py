@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.commands.models import ACTIVE_STATUSES, Command, CommandStatus
@@ -46,7 +46,6 @@ _LABELS = {
     CommandType.CLIMATE_START: "Climatisation",
     CommandType.CLIMATE_STOP: "Arrêt de la climatisation",
     CommandType.SEAT_HEAT: "Sièges chauffants",
-    CommandType.REAR_WINDOW_HEAT: "Dégivrage arrière",
     CommandType.FIND_CAR: "Appel de la voiture",
 }
 
@@ -192,15 +191,6 @@ class CommandService:
         )
         return None if command_id is None else await self.read(db, command_id)
 
-    async def confirmed_types(self, db: AsyncSession, vehicle: Vehicle) -> dict[str, datetime]:
-        """Commandes déjà confirmées sur cette voiture, avec la dernière date."""
-        rows = await db.execute(
-            select(Command.type, func.max(Command.finished_at))
-            .where(Command.vehicle_id == vehicle.id, Command.status == CommandStatus.CONFIRMED)
-            .group_by(Command.type)
-        )
-        return {type_: at for type_, at in rows if at is not None}
-
     async def shutdown(self) -> None:
         tasks = [task for task in self._tasks.values() if task is not None]
         if tasks:
@@ -330,7 +320,6 @@ def _check_params(command: VehicleCommand) -> None:
     required = {
         CommandType.CLIMATE_START: isinstance(params.mode, ClimateMode),
         CommandType.SEAT_HEAT: params.left is not None and params.right is not None,
-        CommandType.REAR_WINDOW_HEAT: params.on is not None,
         CommandType.FIND_CAR: params.horn is not None,
     }
     if not required.get(command.type, True):

@@ -111,10 +111,6 @@ function Report({ stats }: { stats: Stats }) {
           note={consumption ? 'Estimé' : undefined}
         />
       </dl>
-      <p className="mt-5 max-w-prose text-sm text-muted">
-        MG ne communique pas la consommation. Elle est estimée à partir de la jauge, précise au
-        pourcent près.
-      </p>
 
       <div className="mt-11 grid gap-11 lg:grid-cols-2 lg:gap-x-14">
         <section>

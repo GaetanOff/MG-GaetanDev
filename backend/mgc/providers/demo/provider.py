@@ -29,7 +29,6 @@ from mgc.vehicle.domain import (
     ClimateMode,
     CommandCapability,
     CommandType,
-    Evidence,
     MessageKind,
     ReadSource,
     VehicleCommand,
@@ -45,17 +44,15 @@ DEMO_IDENTITY = VehicleIdentity(
     series="ZP22 EU",
     color="Dark Grey",
     commands=(
-        CommandCapability(type=CommandType.LOCK, evidence=Evidence.REPORTED),
-        CommandCapability(type=CommandType.UNLOCK, evidence=Evidence.REPORTED),
+        CommandCapability(type=CommandType.LOCK),
+        CommandCapability(type=CommandType.UNLOCK),
         CommandCapability(
             type=CommandType.CLIMATE_START,
-            evidence=Evidence.REPORTED,
             modes=MG3_CLIMATE_MODES,
         ),
-        CommandCapability(type=CommandType.CLIMATE_STOP, evidence=Evidence.REPORTED),
-        CommandCapability(type=CommandType.SEAT_HEAT, evidence=Evidence.REPORTED),
-        CommandCapability(type=CommandType.REAR_WINDOW_HEAT, evidence=Evidence.UNVERIFIED),
-        CommandCapability(type=CommandType.FIND_CAR, evidence=Evidence.UNVERIFIED),
+        CommandCapability(type=CommandType.CLIMATE_STOP),
+        CommandCapability(type=CommandType.SEAT_HEAT),
+        CommandCapability(type=CommandType.FIND_CAR),
     ),
 )
 
@@ -205,8 +202,6 @@ class DemoVehicleProvider(VehicleProvider):
                 self._apply(climate=Climate.OFF)
             case CommandType.SEAT_HEAT:
                 self._apply(seat_heat_left=bool(params.left), seat_heat_right=bool(params.right))
-            case CommandType.REAR_WINDOW_HEAT:
-                self._apply(rear_window_heat=bool(params.on))
             case CommandType.FIND_CAR:
                 pass
 

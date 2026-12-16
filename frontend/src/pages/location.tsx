@@ -64,9 +64,6 @@ export function LocationPage() {
                 ? `Relevée ${formatMoment(position_at)} (${formatAgo(position_at, now)})`
                 : 'Date du relevé inconnue'}
             </p>
-            <p className="mt-2 text-sm text-muted">
-              Ce n'est pas un suivi en direct : la voiture a pu bouger depuis.
-            </p>
           </div>
           <div className="mt-5 grid shrink-0 gap-2.5 sm:grid-cols-2 lg:mt-0">
             <ButtonLink

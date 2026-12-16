@@ -18,9 +18,7 @@ from mgc.vehicle.models import Snapshot, Vehicle
 logger = logging.getLogger(__name__)
 
 # Ces états s'arrêtent seuls : un « actif » ancien ne veut plus rien dire.
-_VOLATILE = frozenset(
-    {"climate", "rear_window_heat", "seat_heat_left", "seat_heat_right", "engine_running"}
-)
+_VOLATILE = frozenset({"climate", "seat_heat_left", "seat_heat_right", "engine_running"})
 _VOLATILE_TTL = timedelta(minutes=20)
 _INACTIVE: tuple[Any, ...] = (False, "off")
 

@@ -10,7 +10,7 @@ from saic_ismart_client_ng.api.vehicle import BasicVehicleStatus, VehicleModelCo
 
 from mgc.providers.base import EmptyStatus
 from mgc.providers.saic.mapper import SensorMap, model_config, to_identity, to_status
-from mgc.vehicle.domain import Climate, CommandType, Evidence, ReadSource, VehicleStatus
+from mgc.vehicle.domain import Climate, CommandType, ReadSource, VehicleStatus
 from tests.fake_gateway import MG3_CONFIG, MG3_STATUS, VIN
 
 NOW = datetime.now(tz=UTC)
@@ -152,10 +152,7 @@ def test_identity() -> None:
     identity = to_identity(vin_info())
     assert identity.name == "MG3 Hybrid+"
     assert identity.model_year is None
-    evidence = {c.type: c.evidence for c in identity.commands}
-    assert evidence[CommandType.UNLOCK] is Evidence.REPORTED
-    assert evidence[CommandType.CLIMATE_START] is Evidence.REPORTED
-    assert evidence[CommandType.FIND_CAR] is Evidence.UNVERIFIED
+    assert {c.type for c in identity.commands} == set(CommandType)
 
 
 def test_commands_follow_equipment() -> None:

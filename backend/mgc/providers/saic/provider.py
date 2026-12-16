@@ -319,7 +319,5 @@ async def _dispatch(api: SaicApi, vin: str, command: VehicleCommand) -> VehicleC
                 left_side_level=_SEAT_ON_LEVEL if params.left else 0,
                 right_side_level=_SEAT_ON_LEVEL if params.right else 0,
             )
-        case CommandType.REAR_WINDOW_HEAT:
-            return await api.control_rear_window_heat(vin, enable=bool(params.on))
         case CommandType.FIND_CAR:
             return await api.control_find_my_car(vin, with_horn=bool(params.horn))

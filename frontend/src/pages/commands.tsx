@@ -1,14 +1,14 @@
 import clsx from 'clsx'
 import { Fan, Flame, Lock, LockOpen, type LucideIcon, Snowflake, Square } from 'lucide-react'
-import type { ComponentType, ReactNode } from 'react'
+import type { ComponentType } from 'react'
 import { Link } from 'react-router'
 import { useConfirmedCommand } from '@/components/command-confirm'
 import { Button } from '@/components/ui/button'
 import { SwitchRow } from '@/components/ui/controls'
 import { LoadError, Message, PageTitle, SectionTitle, Skeleton } from '@/components/ui/states'
-import type { ClimateMode, CommandCapability, CommandType, Vehicle } from '@/lib/api'
+import type { ClimateMode, CommandType, Vehicle } from '@/lib/api'
 import { STATUS_LABELS, commandLabel, statusTone } from '@/lib/commands'
-import { formatDayMonth, formatMoment } from '@/lib/format'
+import { formatMoment } from '@/lib/format'
 import { useDashboard, useJournal } from '@/lib/queries'
 
 type Run = ReturnType<typeof useConfirmedCommand>['run']
@@ -52,19 +52,10 @@ function Commands({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boo
           offered={capabilities.get('climate_start')?.modes ?? null}
         />
       )}
-      {(has('seat_heat') || has('rear_window_heat')) && (
-        <Comfort
-          vehicle={vehicle}
-          disabled={disabled}
-          run={run}
-          seats={has('seat_heat')}
-          rearWindow={capabilities.get('rear_window_heat')}
-        />
-      )}
+      {has('seat_heat') && <HeatedSeats vehicle={vehicle} disabled={disabled} run={run} />}
       {has('find_car') && (
         <section>
           <SectionTitle>Retrouver la voiture</SectionTitle>
-          <Evidence capability={capabilities.get('find_car')} />
           <div className="mt-4 grid grid-cols-2 gap-2.5">
             <Button
               disabled={disabled}
@@ -216,67 +207,33 @@ function Climate({ vehicle, disabled, run, offered }: ClimateProps) {
         <Square className="size-3.5 fill-current" aria-hidden />
         Arrêter
       </Button>
-      <p className="mt-3 text-sm text-muted">
-        Chaud et Froid demandent la température la plus haute ou la plus basse. Tant que la
-        climatisation tourne, les autres commandes peuvent être refusées. Après environ trois
-        démarrages à distance, MG exige de redémarrer la voiture.
-      </p>
     </section>
   )
 }
 
-interface ComfortProps extends SectionProps {
-  seats: boolean
-  rearWindow: CommandCapability | undefined
-}
-
-function Comfort({ vehicle, disabled, run, seats, rearWindow }: ComfortProps) {
-  const { seat_heat_left, seat_heat_right, rear_window_heat } = vehicle.values
+function HeatedSeats({ vehicle, disabled, run }: SectionProps) {
+  const { seat_heat_left, seat_heat_right } = vehicle.values
   const left = seat_heat_left ?? false
   const right = seat_heat_right ?? false
   return (
     <section>
       <SectionTitle>Confort</SectionTitle>
       <div className="mt-1 divide-y divide-line">
-        {seats && (
-          <>
-            <SwitchRow
-              label="Siège conducteur chauffant"
-              checked={left}
-              disabled={disabled}
-              onChange={(on) => run({ type: 'seat_heat', params: { left: on, right } })}
-            />
-            <SwitchRow
-              label="Siège passager chauffant"
-              checked={right}
-              disabled={disabled}
-              onChange={(on) => run({ type: 'seat_heat', params: { left, right: on } })}
-            />
-          </>
-        )}
-        {rearWindow && (
-          <SwitchRow
-            label="Dégivrage de la lunette arrière"
-            hint={evidenceText(rearWindow)}
-            checked={rear_window_heat ?? false}
-            disabled={disabled}
-            onChange={(on) => run({ type: 'rear_window_heat', params: { on } })}
-          />
-        )}
+        <SwitchRow
+          label="Siège conducteur chauffant"
+          checked={left}
+          disabled={disabled}
+          onChange={(on) => run({ type: 'seat_heat', params: { left: on, right } })}
+        />
+        <SwitchRow
+          label="Siège passager chauffant"
+          checked={right}
+          disabled={disabled}
+          onChange={(on) => run({ type: 'seat_heat', params: { left, right: on } })}
+        />
       </div>
     </section>
   )
-}
-
-function evidenceText({ evidence, confirmed_at }: CommandCapability): string | undefined {
-  if (confirmed_at) return `Commande confirmée sur votre voiture le ${formatDayMonth(confirmed_at)}`
-  if (evidence === 'unverified') return 'Commande jamais vérifiée sur une MG3, elle peut être refusée'
-  return undefined
-}
-
-function Evidence({ capability }: { capability: CommandCapability | undefined }): ReactNode {
-  const text = capability && evidenceText(capability)
-  return text ? <p className="mt-0.5 text-sm text-muted">{text}</p> : null
 }
 
 const TONES = { ok: 'text-ok', warn: 'text-warn', danger: 'text-danger', neutral: 'text-muted' }
