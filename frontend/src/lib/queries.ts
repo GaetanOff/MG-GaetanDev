@@ -51,7 +51,11 @@ export const queryClient: QueryClient = new QueryClient({
       staleTime: 30_000,
       // Une erreur 4xx ne se corrige pas en insistant.
       retry: (count, error) =>
-        count < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
+        count < 2 &&
+        !(
+          error instanceof ApiError &&
+          ((error.status >= 400 && error.status < 500) || error.code === 'no_vehicle')
+        ),
     },
   },
 })

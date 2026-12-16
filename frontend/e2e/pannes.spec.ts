@@ -179,3 +179,14 @@ test('le dialogue s’ouvre sur « Annuler » et rend le focus au bouton', async
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(opener).toBeFocused()
 })
+
+test('sans voiture synchronisée, les pages vides l’expliquent', async ({ page }) => {
+  const body = JSON.stringify({ error: { code: 'no_vehicle', message: 'Aucune voiture' } })
+  const answer = { status: 503, contentType: 'application/json', body }
+  await page.route('**/api/stats**', (route) => route.fulfill(answer))
+  await page.route('**/api/history**', (route) => route.fulfill(answer))
+  for (const path of ['/statistiques', '/historique']) {
+    await page.goto(path)
+    await expect(page.getByText('Pas encore de données')).toBeVisible()
+  }
+})
