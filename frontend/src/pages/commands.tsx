@@ -1,14 +1,14 @@
 import clsx from 'clsx'
 import { Fan, Flame, Lock, LockOpen, type LucideIcon, Snowflake, Square } from 'lucide-react'
-import type { ComponentType, ReactNode } from 'react'
+import type { ComponentType } from 'react'
 import { Link } from 'react-router'
 import { useConfirmedCommand } from '@/components/command-confirm'
 import { Button } from '@/components/ui/button'
 import { SwitchRow } from '@/components/ui/controls'
 import { LoadError, Message, PageTitle, SectionTitle, Skeleton } from '@/components/ui/states'
-import type { ClimateMode, CommandCapability, CommandType, Vehicle } from '@/lib/api'
+import type { ClimateMode, CommandType, Vehicle } from '@/lib/api'
 import { STATUS_LABELS, commandLabel, statusTone } from '@/lib/commands'
-import { formatDayMonth, formatMoment } from '@/lib/format'
+import { formatMoment } from '@/lib/format'
 import { useDashboard, useJournal } from '@/lib/queries'
 
 type Run = ReturnType<typeof useConfirmedCommand>['run']
@@ -56,7 +56,6 @@ function Commands({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boo
       {has('find_car') && (
         <section>
           <SectionTitle>Retrouver la voiture</SectionTitle>
-          <Evidence capability={capabilities.get('find_car')} />
           <div className="mt-4 grid grid-cols-2 gap-2.5">
             <Button
               disabled={disabled}
@@ -208,11 +207,6 @@ function Climate({ vehicle, disabled, run, offered }: ClimateProps) {
         <Square className="size-3.5 fill-current" aria-hidden />
         Arrêter
       </Button>
-      <p className="mt-3 text-sm text-muted">
-        Chaud et Froid demandent la température la plus haute ou la plus basse. Tant que la
-        climatisation tourne, les autres commandes peuvent être refusées. Après environ trois
-        démarrages à distance, MG exige de redémarrer la voiture.
-      </p>
     </section>
   )
 }
@@ -240,17 +234,6 @@ function HeatedSeats({ vehicle, disabled, run }: SectionProps) {
       </div>
     </section>
   )
-}
-
-function evidenceText({ evidence, confirmed_at }: CommandCapability): string | undefined {
-  if (confirmed_at) return `Commande confirmée sur votre voiture le ${formatDayMonth(confirmed_at)}`
-  if (evidence === 'unverified') return 'Commande jamais vérifiée sur une MG3, elle peut être refusée'
-  return undefined
-}
-
-function Evidence({ capability }: { capability: CommandCapability | undefined }): ReactNode {
-  const text = capability && evidenceText(capability)
-  return text ? <p className="mt-0.5 text-sm text-muted">{text}</p> : null
 }
 
 const TONES = { ok: 'text-ok', warn: 'text-warn', danger: 'text-danger', neutral: 'text-muted' }

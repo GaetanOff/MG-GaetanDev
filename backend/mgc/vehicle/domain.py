@@ -169,14 +169,6 @@ class AlarmSwitches(BaseModel):
     motion: bool | None = None
 
 
-class Evidence(StrEnum):
-    """Niveau de preuve qu'une commande fonctionne sur MG3 Hybrid+."""
-
-    REPORTED = "reported"
-    PARTIAL = "partial"
-    UNVERIFIED = "unverified"
-
-
 # La MG3 Hybrid+ accepte le dégivrage avant mais ne l'exécute pas (docs/01).
 MG3_CLIMATE_MODES = (ClimateMode.HEAT, ClimateMode.COOL, ClimateMode.FAN)
 
@@ -185,7 +177,6 @@ class CommandCapability(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: CommandType
-    evidence: Evidence
     # Modes de climatisation proposés. None : tous.
     modes: tuple[ClimateMode, ...] | None = None
 

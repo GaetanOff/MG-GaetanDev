@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.commands.models import ACTIVE_STATUSES, Command, CommandStatus
@@ -190,15 +190,6 @@ class CommandService:
             )
         )
         return None if command_id is None else await self.read(db, command_id)
-
-    async def confirmed_types(self, db: AsyncSession, vehicle: Vehicle) -> dict[str, datetime]:
-        """Commandes déjà confirmées sur cette voiture, avec la dernière date."""
-        rows = await db.execute(
-            select(Command.type, func.max(Command.finished_at))
-            .where(Command.vehicle_id == vehicle.id, Command.status == CommandStatus.CONFIRMED)
-            .group_by(Command.type)
-        )
-        return {type_: at for type_, at in rows if at is not None}
 
     async def shutdown(self) -> None:
         tasks = [task for task in self._tasks.values() if task is not None]

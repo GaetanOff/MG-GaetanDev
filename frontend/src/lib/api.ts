@@ -96,10 +96,8 @@ export interface Command {
 
 export interface CommandCapability {
   type: CommandType
-  evidence: 'reported' | 'partial' | 'unverified'
   /** Modes de climatisation proposés. null : tous. */
   modes: ClimateMode[] | null
-  confirmed_at: string | null
 }
 
 export interface Vehicle {

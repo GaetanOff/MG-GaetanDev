@@ -29,7 +29,6 @@ from mgc.vehicle.domain import (
     ClimateMode,
     CommandCapability,
     CommandType,
-    Evidence,
     MessageKind,
     ReadSource,
     VehicleCommand,
@@ -45,16 +44,15 @@ DEMO_IDENTITY = VehicleIdentity(
     series="ZP22 EU",
     color="Dark Grey",
     commands=(
-        CommandCapability(type=CommandType.LOCK, evidence=Evidence.REPORTED),
-        CommandCapability(type=CommandType.UNLOCK, evidence=Evidence.REPORTED),
+        CommandCapability(type=CommandType.LOCK),
+        CommandCapability(type=CommandType.UNLOCK),
         CommandCapability(
             type=CommandType.CLIMATE_START,
-            evidence=Evidence.REPORTED,
             modes=MG3_CLIMATE_MODES,
         ),
-        CommandCapability(type=CommandType.CLIMATE_STOP, evidence=Evidence.REPORTED),
-        CommandCapability(type=CommandType.SEAT_HEAT, evidence=Evidence.REPORTED),
-        CommandCapability(type=CommandType.FIND_CAR, evidence=Evidence.UNVERIFIED),
+        CommandCapability(type=CommandType.CLIMATE_STOP),
+        CommandCapability(type=CommandType.SEAT_HEAT),
+        CommandCapability(type=CommandType.FIND_CAR),
     ),
 )
 

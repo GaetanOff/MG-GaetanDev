@@ -152,10 +152,6 @@ function Details({ vehicle }: { vehicle: Vehicle }) {
           className={clsx('border-b border-line py-6 lg:block lg:border-0', !expanded && 'hidden')}
         >
           <BodyMap values={values} />
-          <p className="mt-5 text-xs text-muted">
-            La MG3 ne transmet que la vitre conducteur. Le capot et les autres vitres restent
-            inconnus.
-          </p>
         </div>
       </section>
       <dl>
