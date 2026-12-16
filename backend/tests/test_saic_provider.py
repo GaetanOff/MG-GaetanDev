@@ -149,6 +149,50 @@ async def test_wrong_password_stops_everything(gateway: FakeGateway, clock: Cloc
     await provider.close()
 
 
+@pytest.mark.parametrize(
+    "outage",
+    [
+        (502, "Bad Gateway", "text/plain"),
+        (503, '{"code": 503, "message": "maintenance"}', "application/json"),
+        (200, "<html>maintenance</html>", "text/html"),
+        (500, "", "text/plain"),
+    ],
+)
+async def test_outage_during_login_is_not_a_refusal(
+    gateway: FakeGateway, clock: Clock, outage: tuple[int, str, str]
+) -> None:
+    """Une panne pendant le renouvellement du jeton ne doit pas condamner les identifiants."""
+    provider = make_provider(gateway, clock)
+    gateway.outage = outage
+    for _ in range(5):
+        with pytest.raises(ServiceDown):
+            await provider.read_cached()
+    gateway.outage = None
+    await provider.read_cached()
+    assert provider.session.state is SessionState.ACTIVE
+    await provider.close()
+
+
+async def test_refused_login_is_retried_rarely(gateway: FakeGateway, clock: Clock) -> None:
+    provider = make_provider(gateway, clock, password="mauvais")
+
+    async def attempts() -> int:
+        before = gateway.refused_logins
+        for _ in range(5):
+            with pytest.raises(InvalidCredentials):
+                await provider.read_cached()
+        return gateway.refused_logins - before
+
+    assert await attempts() == 1
+    clock.advance(minutes=61)
+    assert await attempts() == 1, "un seul essai par heure"
+    clock.advance(minutes=61)
+    assert await attempts() == 0, "puis de plus en plus rarement"
+    clock.advance(hours=24)
+    assert await attempts() == 1
+    await provider.close()
+
+
 async def test_server_down(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
     await provider.read_cached()
     gateway.down = True

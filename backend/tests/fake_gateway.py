@@ -117,6 +117,7 @@ class FakeGateway:
         self.token: str | None = None
         self.token_lifetime = 3600
         self.logins = 0
+        self.refused_logins = 0
         self.live_reads = 0
         self.commands: list[dict[str, Any]] = []
         self.refuse_code: int | None = None
@@ -124,6 +125,8 @@ class FakeGateway:
         self.vehicle_answers = True
         self.ignore_commands = False
         self.down = False
+        # Réponse brute (statut, corps, type) renvoyée à la place de toutes les autres.
+        self.outage: tuple[int, str, str] | None = None
         self.turnstile_down = False
         self.spent_tokens: set[str] = set()
         self.messages: list[dict[str, Any]] = []
@@ -202,6 +205,9 @@ class FakeGateway:
     async def _handle(self, path: str, request: Request) -> Response:
         if self.down:
             return Response("Bad Gateway", status_code=502)
+        if self.outage:
+            status, content, media_type = self.outage
+            return Response(content, status_code=status, media_type=media_type)
         body = (await request.body()).decode()
         self._check_signature(request, body)
         plain = decrypt_request(
@@ -272,6 +278,7 @@ class FakeGateway:
     def _login(self, plain: str) -> dict[str, Any]:
         form = {key: values[0] for key, values in parse_qs(plain).items()}
         if form.get("username") != USERNAME or form.get("password") != sha1_hex_digest(PASSWORD):
+            self.refused_logins += 1
             return {"code": 401, "message": "incorrect password"}
         self.logins += 1
         self.token = f"jeton-secret-{self.logins}"

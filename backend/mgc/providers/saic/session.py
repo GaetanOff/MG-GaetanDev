@@ -41,6 +41,10 @@ logger = logging.getLogger(__name__)
 _TOKEN_MARGIN = timedelta(seconds=60)
 _CALL_TIMEOUT_SECONDS = 50
 _MAX_UNCLEAR_LOGIN_FAILURES = 3
+# Après un refus, un nouvel essai est fait plus tard, de plus en plus rarement : assez pour se
+# rétablir seul, trop peu pour que MG bloque le compte.
+_REJECTION_PAUSE = timedelta(hours=1)
+_MAX_REJECTION_PAUSE = timedelta(hours=24)
 
 _CODE_BUSY = 3
 _CODE_UNREACHABLE = 4
@@ -102,12 +106,13 @@ class SaicSession:
         self._clock = clock
         self._lock = asyncio.Lock()
         self._paused_until: datetime | None = None
-        self._credentials_rejected = False
+        self._rejected_until: datetime | None = None
+        self._rejections = 0
         self._unclear_failures = 0
 
     @property
     def info(self) -> SessionInfo:
-        if self._credentials_rejected:
+        if self._rejected_until is not None:
             return SessionInfo(state=SessionState.INVALID_CREDENTIALS)
         if self._paused_until and self._paused_until > self._clock():
             return SessionInfo(state=SessionState.PAUSED, paused_until=self._paused_until)
@@ -142,7 +147,7 @@ class SaicSession:
         await self._api.close()
 
     async def _ensure_login(self, *, user_initiated: bool) -> None:
-        if self._credentials_rejected:
+        if self._rejected_until is not None and self._rejected_until > self._clock():
             raise InvalidCredentials
         if not user_initiated and self._paused_until and self._paused_until > self._clock():
             raise SessionTakenOver
@@ -157,22 +162,30 @@ class SaicSession:
             async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
                 await self._api.login()
         except SaicLogoutException:
-            self._credentials_rejected = True
+            self._suspend_logins()
             raise InvalidCredentials from None
         except SaicApiException as exc:
-            if _is_network_failure(exc) or exc.return_code in (4, 6):
+            if _is_outage(exc):
                 raise ServiceDown from None
-            # Code inattendu : on s'arrête vite plutôt que de risquer le blocage du compte.
+            # Refus au code inconnu : on s'arrête vite plutôt que de risquer le blocage du compte.
             self._unclear_failures += 1
             logger.warning("saic_login_failed", extra={"return_code": exc.return_code})
             if self._unclear_failures >= _MAX_UNCLEAR_LOGIN_FAILURES:
-                self._credentials_rejected = True
+                self._suspend_logins()
             raise InvalidCredentials from None
         except TimeoutError:
             raise ServiceDown from None
         self._paused_until = None
+        self._rejected_until = None
+        self._rejections = 0
         self._unclear_failures = 0
         logger.info("saic_login_succeeded")
+
+    def _suspend_logins(self) -> None:
+        pause = min(_REJECTION_PAUSE * 2**self._rejections, _MAX_REJECTION_PAUSE)
+        self._rejected_until = self._clock() + pause
+        self._rejections = min(self._rejections + 1, 5)
+        self._unclear_failures = 0
 
     async def _run[T](self, operation: Callable[[SaicApi], Awaitable[T]]) -> T:
         try:
@@ -188,6 +201,15 @@ class SaicSession:
 
 def _is_network_failure(exc: SaicApiException) -> bool:
     return isinstance(exc.__cause__, httpx.HTTPError | OSError)
+
+
+def _is_outage(exc: SaicApiException) -> bool:
+    """Panne de MG, et non refus : réseau, erreur 5xx ou réponse illisible.
+
+    Le client SAIC chaîne l'erreur d'origine dès que la réponse n'est pas du JSON exploitable.
+    """
+    code = exc.return_code
+    return exc.__cause__ is not None or code is None or code < 0 or code >= 500 or code in (4, 6)
 
 
 def translate(exc: SaicApiException) -> ProviderError:
