@@ -24,7 +24,7 @@ fi
 docker compose exec -T db pg_restore --list < "$file" > /dev/null
 docker compose stop app
 docker compose exec -T db dropdb -U mgc --if-exists --force "mgc_${mode}"
-docker compose exec -T db createdb -U mgc "mgc_${mode}"
-docker compose exec -T db pg_restore -U mgc --no-owner --exit-on-error -d "mgc_${mode}" < "$file"
+docker compose exec -T db createdb -U mgc -O mgc_app "mgc_${mode}"
+docker compose exec -T db pg_restore -U mgc --no-owner --role=mgc_app --exit-on-error -d "mgc_${mode}" < "$file"
 docker compose up -d
 echo "Restauration terminée."

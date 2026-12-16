@@ -11,7 +11,7 @@ services:
     environment:
       APP_MODE: ${APP_MODE:-demo}
       # Une base par mode : la démo ne touche jamais à vos données.
-      DATABASE_URL: postgresql+asyncpg://mgc:${POSTGRES_PASSWORD:-}@db:5432/mgc_${APP_MODE:-demo}
+      DATABASE_URL: postgresql+asyncpg://mgc_app:${POSTGRES_PASSWORD:-}@db:5432/mgc_${APP_MODE:-demo}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
       MASTER_KEY: ${MASTER_KEY:-}
@@ -52,6 +52,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - db:/var/lib/postgresql/data
+      # Compte de l'application, sans droits d'administration.
+      - ./docker/app-role.sh:/docker-entrypoint-initdb.d/app-role.sh:ro
     networks: [internal]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mgc -d postgres"]
