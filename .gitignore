@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 backups/
+secrets/
 
 # Python
 __pycache__/

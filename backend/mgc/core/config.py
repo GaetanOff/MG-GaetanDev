@@ -7,10 +7,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Self
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 class AppMode(StrEnum):
@@ -21,6 +22,8 @@ class AppMode(StrEnum):
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
+        # Secrets Docker : un fichier par variable, invisible de `docker inspect`.
+        secrets_dir="/run/secrets" if Path("/run/secrets").is_dir() else None,
         extra="ignore",
         env_ignore_empty=True,
         # Sans cela, une erreur de configuration recopie des secrets dans les journaux.
@@ -28,7 +31,12 @@ class Settings(BaseSettings):
     )
 
     app_mode: AppMode = AppMode.DEMO
-    database_url: str = "postgresql+asyncpg://mgc:mgc@localhost:5432/mgc_demo"
+    # Contient un mot de passe : jamais dans une représentation de l'objet.
+    database_url: str = Field(
+        default="postgresql+asyncpg://mgc:mgc@localhost:5432/mgc_demo", repr=False
+    )
+    # Remplace le mot de passe de DATABASE_URL, s'il est fourni à part.
+    database_password: SecretStr | None = None
     public_origin: str = "http://localhost:8080"
     master_key: SecretStr | None = None
     timezone: str = "Europe/Paris"
@@ -90,8 +98,30 @@ class Settings(BaseSettings):
     @field_validator("timezone")
     @classmethod
     def _known_timezone(cls, value: str) -> str:
-        ZoneInfo(value)
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("fuseau inconnu, par exemple Europe/Paris") from exc
         return value
+
+    @model_validator(mode="after")
+    def _apply_database_password(self) -> Self:
+        if self.database_password is not None:
+            url = make_url(self.database_url).set(
+                password=self.database_password.get_secret_value().strip()
+            )
+            self.database_url = url.render_as_string(hide_password=False)
+            self.database_password = None
+        return self
+
+    @field_validator("saic_base_uri")
+    @classmethod
+    def _encrypted_gateway(cls, value: str | None) -> str | None:
+        if value is None or value.startswith("https://"):
+            return value
+        if urlsplit(value).hostname in ("localhost", "127.0.0.1"):
+            return value
+        raise ValueError("adresse https attendue : vos identifiants MG y sont envoyés")
 
     @model_validator(mode="after")
     def _check_live_requirements(self) -> Self:

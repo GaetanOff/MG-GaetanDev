@@ -344,3 +344,25 @@ def test_guessable_passwords_are_refused(password: str, accepted: bool) -> None:
     else:
         with pytest.raises(WeakPassword):
             hash_password(password)
+
+
+def test_secrets_come_from_files_and_stay_out_of_repr(tmp_path: Path) -> None:
+    key = generate_master_key()
+    (tmp_path / "master_key").write_text(key)
+    (tmp_path / "database_password").write_text("secret-de-base")
+    settings = Settings(
+        _env_file=None,
+        _secrets_dir=str(tmp_path),
+        database_url="postgresql+asyncpg://mgc_app@db:5432/mgc_live",
+    )
+    assert settings.master_key_bytes == base64.urlsafe_b64decode(key)
+    assert settings.database_url == "postgresql+asyncpg://mgc_app:secret-de-base@db:5432/mgc_live"
+    assert "secret-de-base" not in repr(settings)
+    assert key not in repr(settings)
+
+
+def test_clear_text_gateway_and_unknown_timezone_are_refused() -> None:
+    with pytest.raises(ValidationError, match="https"):
+        Settings(_env_file=None, saic_base_uri="http://gateway.example/")
+    with pytest.raises(ValidationError, match="fuseau"):
+        Settings(_env_file=None, timezone="Europe/Pariss")
