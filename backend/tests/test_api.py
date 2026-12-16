@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from types import SimpleNamespace
-from typing import Any
+from types import NoneType, SimpleNamespace
+from typing import Any, get_type_hints
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import SecretStr
 from sqlalchemy import select, text
 
@@ -104,6 +106,24 @@ async def test_everything_is_protected(demo_settings: Settings) -> None:
         for method, url in PROTECTED:
             response = await send(client, method, url, {} if method != "GET" else None)
             assert response.status_code == 401, f"{method} {url}"
+
+
+async def test_empty_answers_say_so(demo_settings: Settings) -> None:
+    """Sans contenu, la réponse est un 204 : l'app prend tout autre corps vide pour une panne."""
+    async with running_app(demo_settings) as client:
+        app: FastAPI = client.app  # type: ignore[attr-defined]
+        routes = [context.original_route for context in iter_route_contexts(app.routes)]
+        silent = [
+            route
+            for route in routes
+            if isinstance(route, APIRoute) and get_type_hints(route.endpoint)["return"] is NoneType
+        ]
+        assert len(silent) > 5
+        assert [route.path for route in silent if route.status_code != 204] == []
+
+        await send(client, "POST", "/api/auth/demo")
+        response = await send(client, "POST", "/api/vehicle/refresh")
+        assert (response.status_code, response.content) == (204, b"")
 
 
 async def test_csrf(demo_settings: Settings) -> None:

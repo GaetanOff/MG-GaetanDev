@@ -35,7 +35,7 @@ async def read_vehicle(services: AppServices, db: Db) -> DashboardOut:
     )
 
 
-@router.post("/refresh", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/refresh", status_code=status.HTTP_204_NO_CONTENT)
 async def refresh_vehicle(services: AppServices) -> None:
     """Réveille la voiture. Le résultat se lit ensuite sur GET /api/vehicle."""
     await services.vehicles.request_refresh()

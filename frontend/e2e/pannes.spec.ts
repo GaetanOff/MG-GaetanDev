@@ -117,6 +117,31 @@ test('une page HTML à la place des données donne un message, pas un chargement
   expect(errors).toEqual([])
 })
 
+test('actualiser relit la voiture, sans message d’erreur', async ({ page }) => {
+  const calls: string[] = []
+  page.on('request', (r) => calls.push(`${r.method()} ${new URL(r.url()).pathname}`))
+  const answered = page.waitForResponse('**/api/vehicle/refresh')
+  await page.getByRole('button', { name: 'Actualiser' }).click()
+  expect((await answered).ok()).toBe(true)
+  await expect
+    .poll(() => calls.slice(calls.indexOf('POST /api/vehicle/refresh') + 1))
+    .toContain('GET /api/vehicle')
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+})
+
+test('un message occupe la largeur du téléphone, même sous l’encoche', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'mise en page du téléphone')
+  await page.evaluate(() => document.documentElement.style.setProperty('--safe-top', '59px'))
+  await page.route('**/api/vehicle/refresh', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<html>maintenance</html>' }),
+  )
+  await page.getByRole('button', { name: 'Actualiser' }).click()
+  const message = page.locator('[data-sonner-toast]')
+  await expect(message).toContainText('Réponse illisible')
+  const width = page.viewportSize()?.width ?? 0
+  await expect.poll(async () => (await message.boundingBox())?.width).toBe(width - 40)
+})
+
 test('un fichier absent du serveur n’emporte pas toute l’application', async ({ page }) => {
   await page.route(/assets\/(location-map|stats)-.*\.js/, (route) =>
     route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }),
