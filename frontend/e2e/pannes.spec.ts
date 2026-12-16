@@ -130,3 +130,27 @@ test('un fichier absent du serveur n’emporte pas toute l’application', async
   await page.getByRole('button', { name: 'Recharger' }).click()
   await expect(page.getByText('Distance par jour')).toBeVisible()
 })
+
+test('un serveur lent laisse un message à l’écran, au démarrage et à l’envoi', async ({ page }) => {
+  let release = () => {}
+  const held = () => new Promise<void>((resolve) => (release = resolve))
+  let gate = held()
+  await page.route('**/api/auth/me', async (route) => {
+    await gate
+    await route.continue()
+  })
+  await page.reload()
+  await expect(page.getByText('Connexion à votre serveur…')).toBeVisible()
+  release()
+  await expect(page.getByText('Verrouillée', { exact: true })).toBeVisible()
+
+  gate = held()
+  await page.route('**/api/commands', async (route) => {
+    await gate
+    await route.continue()
+  })
+  await unlock(page)
+  await expect(page.getByText('Envoi au serveur…')).toBeVisible()
+  release()
+  await expect(page.getByText('Confirmée', { exact: true })).toBeVisible()
+})

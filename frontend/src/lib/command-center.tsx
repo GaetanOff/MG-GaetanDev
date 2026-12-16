@@ -16,6 +16,8 @@ import {
 interface CommandCenter {
   /** Dernière commande suivie, jusqu'à ce qu'on la ferme. */
   command: Command | null
+  /** Commande partie, dont le serveur n'a pas encore accusé réception. */
+  sending: string | null
   busy: boolean
   /** Change à chaque verrouillage ou déverrouillage confirmé : déclenche les clignotants. */
   flash: number
@@ -45,6 +47,7 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
   const { send: submit, isPending } = useSendCommand()
   const [trackedId, setTrackedId] = useState<string | null>(null)
   const [flash, setFlash] = useState(0)
+  const [sending, setSending] = useState<string | null>(null)
   const { data: tracked } = useCommand(trackedId)
 
   // Une commande lancée depuis un autre appareil est suivie ici aussi.
@@ -85,12 +88,15 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
   const value = useMemo<CommandCenter>(
     () => ({
       command,
+      sending,
       busy,
       flash,
       dismiss: () => setTrackedId(null),
       send: async (request) => {
         const key = newKey()
         const label = commandLabel({ type: request.type, params: request.params ?? {} })
+        setTrackedId(null)
+        setSending(label)
         try {
           const created = await submit({ ...request, key })
           setTrackedId(created.id)
@@ -108,10 +114,12 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
           toast.error(`${label} : commande non envoyée`, {
             description: error instanceof Error ? error.message : undefined,
           })
+        } finally {
+          setSending(null)
         }
       },
     }),
-    [command, busy, flash, submit],
+    [command, sending, busy, flash, submit],
   )
 
   return <Context value={value}>{children}</Context>

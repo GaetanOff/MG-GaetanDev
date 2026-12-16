@@ -4,6 +4,7 @@ import { Shell } from '@/components/shell'
 import { LoadError, Message } from '@/components/ui/states'
 import { Button, ButtonLink } from '@/components/ui/button'
 import { Unavailable } from '@/components/unavailable'
+import { VehicleStage } from '@/components/vehicle/vehicle-stage'
 import type { User } from '@/lib/api'
 import { CommandCenterProvider } from '@/lib/command-center'
 import { refreshPushSubscription } from '@/lib/push'
@@ -26,7 +27,7 @@ const StatsPage = lazy(() =>
 
 export function App() {
   const { data: user, error, refetch, isPending } = useUser()
-  if (isPending) return null
+  if (isPending) return <Starting />
   if (error) {
     return (
       <main className="page-x pt-[calc(var(--safe-top)+3rem)]">
@@ -72,6 +73,15 @@ function SignedIn({ user }: { user: User }) {
     <CommandCenterProvider>
       <RouterProvider router={router} />
     </CommandCenterProvider>
+  )
+}
+
+function Starting() {
+  return (
+    <main role="status" className="grid min-h-dvh place-content-center px-5 text-center text-muted">
+      <VehicleStage dimmed className="w-[min(92vw,40rem)]" />
+      <p>Connexion à votre serveur…</p>
+    </main>
   )
 }
 

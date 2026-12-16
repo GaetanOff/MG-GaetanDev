@@ -25,12 +25,18 @@ const TONES = {
 
 /** Suit la commande en cours sur toutes les pages : envoyée, en cours, puis son issue réelle. */
 export function CommandTracker() {
-  const { command, busy, dismiss } = useCommandCenter()
+  const { command, sending, busy, dismiss } = useCommandCenter()
   return (
     <div
       aria-live="polite"
       className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--nav-height)+var(--safe-bottom))] z-30 px-3 pb-3 lg:inset-x-auto lg:right-6 lg:bottom-3 lg:w-96 lg:px-0"
     >
+      {sending && !command && (
+        <p className="flex items-baseline justify-between gap-3 rounded-xl bg-raised px-4.5 py-3.5">
+          <span className="font-medium">{sending}</span>
+          <span className="text-sm text-muted">Envoi au serveur…</span>
+        </p>
+      )}
       <AnimatePresence>
         {command && (
           <motion.div
