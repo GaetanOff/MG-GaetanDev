@@ -79,3 +79,13 @@ test('une fois le compte MG retiré, l’ancien état est signalé et rien n’e
   await expect(page.getByText(/ces données ne sont plus mises à jour/)).toBeVisible()
   await expect(page.getByRole('button', { name: /errouiller/ })).toBeDisabled()
 })
+
+test('le script de Cloudflare ne survit pas à la connexion', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Adresse e-mail').fill('proprietaire@example.com')
+  await page.getByLabel('Mot de passe').fill('un-mot-de-passe-solide')
+  expect(await page.evaluate(() => 'turnstile' in window)).toBe(true)
+  await page.getByRole('button', { name: 'Se connecter' }).click()
+  await expect(page.getByRole('link', { name: 'Réglages' }).first()).toBeVisible()
+  expect(await page.evaluate(() => 'turnstile' in window)).toBe(false)
+})
