@@ -180,8 +180,17 @@ export interface Preferences {
   notify_sync_error: boolean
   notify_command_failed: boolean
   notify_vehicle_info: boolean
+  notify_alarm: boolean
+  notify_vehicle_start: boolean
   fan_before_climate: boolean
   show_hybrid_battery: boolean
+}
+
+/** Alertes activées chez MG. null : type absent sur cette voiture. */
+export interface AlarmSwitches {
+  start: boolean | null
+  fault: boolean | null
+  motion: boolean | null
 }
 
 export interface AppConfig {

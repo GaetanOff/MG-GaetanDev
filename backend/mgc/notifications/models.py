@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import BigInteger, ForeignKey, Identity, Index, String
+from sqlalchemy import BigInteger, ForeignKey, Identity, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from mgc.core.db import Base, utcnow
@@ -16,13 +16,18 @@ class EventType(StrEnum):
     COMMAND_FAILED = "command_failed"
     VEHICLE_INFO = "vehicle_info"
     REFUEL = "refuel"
+    ALARM = "alarm"
+    VEHICLE_START = "vehicle_start"
 
 
 class Event(Base):
     """Fait daté du journal. `notified` : il apparaît aussi dans les notifications."""
 
     __tablename__ = "events"
-    __table_args__ = (Index("ix_events_vehicle_occurred", "vehicle_id", "occurred_at"),)
+    __table_args__ = (
+        Index("ix_events_vehicle_occurred", "vehicle_id", "occurred_at"),
+        UniqueConstraint("vehicle_id", "external_id", name="uq_events_vehicle_external"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
@@ -32,6 +37,8 @@ class Event(Base):
     occurred_at: Mapped[datetime] = mapped_column(default=utcnow)
     notified: Mapped[bool] = mapped_column(default=False)
     read_at: Mapped[datetime | None]
+    # Identifiant du message MG à l'origine de l'événement.
+    external_id: Mapped[str | None] = mapped_column(String(64))
 
 
 class PushSubscription(Base):

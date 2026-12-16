@@ -79,6 +79,8 @@ PROTECTED = [
     ("POST", "/api/notifications/push/test"),
     ("GET", "/api/settings/app"),
     ("GET", "/api/settings/preferences"),
+    ("GET", "/api/settings/alarms"),
+    ("POST", "/api/settings/alarms"),
     ("PATCH", "/api/settings/preferences"),
     ("GET", "/api/auth/me"),
     ("POST", "/api/auth/password"),

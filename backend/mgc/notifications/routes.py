@@ -60,7 +60,7 @@ async def list_notifications(services: AppServices, db: Db) -> NotificationsOut:
         return NotificationsOut(unread=0, items=[])
     mine = (Event.vehicle_id == vehicle.id, Event.notified)
     items = await db.scalars(
-        select(Event).where(*mine).order_by(Event.occurred_at.desc()).limit(50)
+        select(Event).where(*mine).order_by(Event.occurred_at.desc(), Event.id.desc()).limit(50)
     )
     unread = await db.scalar(
         select(func.count()).select_from(Event).where(*mine, Event.read_at.is_(None))

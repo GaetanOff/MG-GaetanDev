@@ -9,18 +9,24 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
+from saic_ismart_client_ng.api.message import MessageEntity
 from saic_ismart_client_ng.api.schema import GpsPosition
 from saic_ismart_client_ng.api.vehicle import BasicVehicleStatus, VinInfo
+from saic_ismart_client_ng.api.vehicle.alarm import AlarmSwitch
 
 from mgc.providers.base import EmptyStatus
 from mgc.vehicle.domain import (
+    AlarmSwitches,
     Climate,
     CommandCapability,
     CommandType,
     Evidence,
+    MessageKind,
     ReadSource,
     VehicleIdentity,
+    VehicleMessage,
     VehicleStatus,
 )
 
@@ -30,6 +36,13 @@ _PSI_X2_TO_BAR = 0.0689476 / 2
 _CLOCK_SKEW = timedelta(minutes=10)
 
 MG3_SERIES = "ZP22"
+
+# Types d'alerte du protocole MG : 0 anomalie, 1 déplacement, 2 zone, 3 démarrage.
+ALARM_FAULT = 0
+ALARM_MOTION = 1
+ALARM_START = 3
+_MESSAGE_VEHICLE_START = "323"
+_SERVER_TZ = ZoneInfo("Europe/Paris")
 
 _CLIMATE = {0: Climate.OFF, 1: Climate.FAN, 2: Climate.ON, 5: Climate.DEFROST}
 
@@ -178,6 +191,32 @@ def to_status(
         latitude=latitude,
         longitude=longitude,
         position_at=position_at,
+    )
+
+
+def to_message(message: MessageEntity, *, now: datetime) -> VehicleMessage | None:
+    """Convertit un message MG. Renvoie None s'il n'a pas d'identifiant."""
+    if message.messageId is None:
+        return None
+    sent_at = message.create_time_utc
+    if sent_at is None and message.message_time_or_none is not None:
+        # Les serveurs européens datent les messages en heure d'Europe centrale, sans le préciser.
+        sent_at = message.message_time_or_none.replace(tzinfo=_SERVER_TZ).astimezone(UTC)
+    is_start = message.messageType == _MESSAGE_VEHICLE_START
+    return VehicleMessage(
+        id=str(message.messageId)[:64],
+        kind=MessageKind.START if is_start else MessageKind.ALARM,
+        title=(message.title or "Message sans titre").strip()[:200],
+        sent_at=min(sent_at or now, now),
+    )
+
+
+def to_alarm_switches(switches: list[AlarmSwitch]) -> AlarmSwitches:
+    enabled = {s.alarmType: bool(s.alarmSwitch) and bool(s.functionSwitch) for s in switches}
+    return AlarmSwitches(
+        start=enabled.get(ALARM_START),
+        fault=enabled.get(ALARM_FAULT),
+        motion=enabled.get(ALARM_MOTION),
     )
 
 

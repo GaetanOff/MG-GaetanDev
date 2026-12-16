@@ -150,6 +150,32 @@ def matches_expectation(command: VehicleCommand, status: VehicleStatus) -> bool 
             return None
 
 
+class MessageKind(StrEnum):
+    START = "start"
+    ALARM = "alarm"
+
+
+class VehicleMessage(BaseModel):
+    """Message déposé par MG. `title` est le titre d'origine, en anglais."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    kind: MessageKind
+    title: str
+    sent_at: datetime
+
+
+class AlarmSwitches(BaseModel):
+    """Alertes activées chez MG. None : la voiture ne propose pas ce type d'alerte."""
+
+    model_config = ConfigDict(frozen=True)
+
+    start: bool | None = None
+    fault: bool | None = None
+    motion: bool | None = None
+
+
 class Evidence(StrEnum):
     """Niveau de preuve qu'une commande fonctionne sur MG3 Hybrid+."""
 

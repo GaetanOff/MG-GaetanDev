@@ -6,7 +6,8 @@ iPhone et hébergée chez vous.
 - État de la voiture : autonomie, carburant, kilométrage, portes, pneus, batterie 12 V
 - Commandes : verrouillage, climatisation, sièges chauffants, feux, avec suivi jusqu'à la confirmation
 - Statistiques, trajets et consommation estimée, déduits de vos propres relevés
-- Dernière position connue, journal, notifications
+- Alertes et démarrages signalés par MG, oubli de verrouillage, notifications sur le téléphone
+- Dernière position connue et journal
 - Mode démo complet, sans compte MG
 
 ## Démarrer

@@ -1,0 +1,150 @@
+"""Messages de MG : démarrages, anomalies et alarmes.
+
+MG les dépose dans une boîte liée au compte. La consulter ne réveille pas la voiture. MG Companion
+la lit sans rien y modifier : les messages restent non lus dans l'application officielle.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from datetime import datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from mgc.core.config import Settings
+from mgc.core.db import SessionFactory, utcnow
+from mgc.notifications.models import Event, EventType
+from mgc.notifications.service import Notifier
+from mgc.providers.base import ProviderError
+from mgc.vehicle.domain import MessageKind, VehicleMessage
+from mgc.vehicle.models import Vehicle
+from mgc.vehicle.service import VehicleService
+
+logger = logging.getLogger(__name__)
+
+# Un démarrage ancien n'apprend plus rien. Une alerte reste utile, même reçue en retard.
+_START_FRESHNESS = timedelta(minutes=30)
+_LATE = timedelta(minutes=10)
+
+
+class MessageWatcher:
+    def __init__(
+        self,
+        sessions: SessionFactory,
+        settings: Settings,
+        notifier: Notifier,
+        vehicles: VehicleService,
+        *,
+        on_start: Callable[[], None],
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._sessions = sessions
+        self._settings = settings
+        self._notifier = notifier
+        self._vehicles = vehicles
+        self._on_start = on_start
+        self._clock = clock
+        self._lock = asyncio.Lock()
+        self._task: asyncio.Task[None] | None = None
+
+    def start(self) -> None:
+        if self._settings.saic_message_poll_seconds > 0:
+            self._task = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+
+    async def _run(self) -> None:
+        while True:
+            try:
+                await self.check()
+            except Exception:
+                logger.exception("message_check_failed")
+            await asyncio.sleep(self._settings.saic_message_poll_seconds)
+
+    async def check(self) -> None:
+        """Relève les nouveaux messages. Sans effet tant que la voiture n'est pas connue."""
+        async with self._lock:
+            provider = self._vehicles.provider
+            if provider is None:
+                return
+            async with self._sessions() as db:
+                vehicle = await self._vehicles.find_vehicle(db)
+                if vehicle is None:
+                    return
+                last_id = vehicle.last_message_id
+            try:
+                messages = await provider.read_messages(until_id=last_id)
+            except ProviderError as exc:
+                # La synchronisation régulière signale déjà les pannes : pas de doublon ici.
+                logger.info("message_check_skipped", extra={"code": exc.code})
+                return
+            async with self._sessions() as db:
+                vehicle = await self._vehicles.require_vehicle(db)
+                started_at = await self._record(db, vehicle, messages)
+                await db.commit()
+            if started_at is not None:
+                self._vehicles.mark_started(started_at)
+                self._on_start()
+
+    async def _record(
+        self, db: AsyncSession, vehicle: Vehicle, messages: list[VehicleMessage]
+    ) -> datetime | None:
+        """Ajoute les messages au journal. Renvoie l'heure du dernier démarrage s'il est récent."""
+        now = self._clock()
+        # À la première relève, les anciens messages rejoignent l'historique sans être notifiés.
+        first_time = vehicle.messages_checked_at is None
+        vehicle.messages_checked_at = now
+        if not messages:
+            return None
+        known = set(
+            await db.scalars(
+                select(Event.external_id).where(
+                    Event.vehicle_id == vehicle.id,
+                    Event.external_id.in_([message.id for message in messages]),
+                )
+            )
+        )
+        started_at: datetime | None = None
+        # MG date à la seconde : à égalité, l'ordre de la boîte départage.
+        for message in sorted(reversed(messages), key=lambda m: m.sent_at):
+            if message.id in known:
+                continue
+            fresh = not first_time
+            if message.kind is MessageKind.START:
+                fresh = fresh and now - message.sent_at <= _START_FRESHNESS
+                started_at = message.sent_at if fresh else started_at
+            await self._notify(db, vehicle.id, message, notify=fresh)
+        vehicle.last_message_id = messages[0].id
+        return started_at
+
+    async def _notify(
+        self, db: AsyncSession, vehicle_id: int, message: VehicleMessage, *, notify: bool
+    ) -> None:
+        # L'heure n'est utile que si le message arrive en retard : sinon, c'est maintenant.
+        late = self._clock() - message.sent_at > _LATE
+        at = f" à {message.sent_at.astimezone(self._settings.tz):%H:%M}" if late else ""
+        if message.kind is MessageKind.START:
+            type_, title = EventType.VEHICLE_START, "Voiture démarrée"
+            body = "Si ce n'est pas vous, vérifiez sa position."
+        else:
+            type_, title = EventType.ALARM, "Alerte de la voiture"
+            # MG rédige ces titres en anglais : ils sont cités, pas traduits au hasard.
+            body = f"Signalé par MG{at} : « {message.title} »."
+        await self._notifier.notify(
+            db,
+            vehicle_id=vehicle_id,
+            type=type_,
+            title=title,
+            body=body,
+            occurred_at=message.sent_at,
+            url="/localisation",
+            external_id=message.id,
+            allowed=notify,
+            urgent=message.kind is MessageKind.ALARM,
+        )

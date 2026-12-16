@@ -12,8 +12,10 @@ import json
 import socket
 import threading
 import time
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs
+from zoneinfo import ZoneInfo
 
 import uvicorn
 from fastapi import FastAPI, Request, Response
@@ -120,6 +122,14 @@ class FakeGateway:
         self.vehicle_answers = True
         self.ignore_commands = False
         self.down = False
+        self.messages: list[dict[str, Any]] = []
+        self.message_reads = 0
+        self.message_writes = 0
+        self.alarm_switches = [
+            {"alarmType": 0, "alarmSwitch": 0, "functionSwitch": 1},
+            {"alarmType": 2, "alarmSwitch": 1, "functionSwitch": 1},
+            {"alarmType": 3, "alarmSwitch": 0, "functionSwitch": 1},
+        ]
         self._pending: dict[str, dict[str, Any]] = {}
 
     def start(self) -> None:
@@ -134,6 +144,26 @@ class FakeGateway:
     def official_app_logs_in(self) -> None:
         """L'application officielle ouvre une session : la nôtre est révoquée."""
         self.token = "jeton-de-l-application-officielle"
+
+    def post_message(
+        self, type_: str, title: str, *, minutes_ago: float = 0, vin: str = VIN
+    ) -> None:
+        """Dépose un message au format d'une vraie passerelle : heure locale, sans fuseau."""
+        at = datetime.now(tz=ZoneInfo("Europe/Paris")) - timedelta(minutes=minutes_ago)
+        self.messages.insert(
+            0,
+            {
+                # MG renvoie l'identifiant tantôt en nombre, tantôt en texte.
+                "messageId": 22230000 + len(self.messages),
+                "messageType": type_,
+                "messageTime": at.strftime("%d-%m-%Y %H:%M:%S"),
+                "readStatus": 0,
+                "sender": "TBOX",
+                "title": title,
+                "content": f"The vehicle(***001) {title}",
+                "vin": vin,
+            },
+        )
 
     # Serveur
 
@@ -170,7 +200,30 @@ class FakeGateway:
                 return self._deferred(request, self._live)
             case "vehicle/control":
                 return self._deferred(request, lambda: self._control(json.loads(plain)))
+            case "message/list":
+                return self._reply(request, {"code": 0, "data": self._messages(request)})
+            case "message/status":
+                self.message_writes += 1
+                return self._reply(request, {"code": 0, "data": {}})
+            case "vehicle/alarmSwitch":
+                if request.method == "PUT":
+                    body_json = json.loads(plain)
+                    assert body_json["vin"] == sha256_hex_digest(VIN)
+                    self.alarm_switches = body_json["alarmSwitchList"]
+                    return self._reply(request, {"code": 0, "message": "success"})
+                data = {"alarmSwitchList": self.alarm_switches}
+                return self._reply(request, {"code": 0, "data": data})
         return self._reply(request, {"code": 2, "message": "unknown"})
+
+    def _messages(self, request: Request) -> dict[str, Any]:
+        assert request.query_params["messageGroup"] == "ALARM"
+        self.message_reads += 1
+        size = int(request.query_params["pageSize"])
+        first = (int(request.query_params["pageNum"]) - 1) * size
+        return {
+            "messages": self.messages[first : first + size],
+            "recordsNumber": len(self.messages),
+        }
 
     def _check_signature(self, request: Request, body: str) -> None:
         headers = request.headers

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 _FAILURES_BEFORE_ALERT = 4
 _DRIVING_INTERVAL = timedelta(minutes=5)
+_START_FOLLOW_UP = timedelta(minutes=20)
 _DOOR_FIELDS = ("door_driver", "door_passenger", "door_rear_left", "door_rear_right", "boot")
 
 
@@ -107,6 +109,7 @@ class VehicleService:
         self._error_reported = False
         # Erreur survenue avant que la voiture soit connue : elle n'a pas encore de ligne en base.
         self._early_error: str | None = None
+        self._started_at: datetime | None = None
 
     # Fournisseur
 
@@ -178,6 +181,13 @@ class VehicleService:
         available_at = self._last_refresh_request + cooldown
         return available_at if available_at > self._clock() else None
 
+    def mark_started(self, at: datetime) -> None:
+        """MG vient de signaler un démarrage : la voiture sera suivie de plus près."""
+        self._started_at = at
+
+    def _started_recently(self) -> bool:
+        return self._started_at is not None and self._clock() - self._started_at < _START_FOLLOW_UP
+
     async def tick(self) -> timedelta:
         """Passage régulier. Renvoie le délai avant le suivant, plus court pendant un trajet."""
         interval = timedelta(minutes=self._settings.saic_poll_minutes)
@@ -188,7 +198,7 @@ class VehicleService:
         if live:
             self._last_wake_attempt = self._clock()
         await self.sync(live=live, user_initiated=False)
-        driving = await self._watch_vehicle()
+        driving = await self._watch_vehicle() or self._started_recently()
         return min(interval, _DRIVING_INTERVAL) if driving else interval
 
     def _should_wake(self, vehicle: Vehicle | None) -> bool:
@@ -403,9 +413,14 @@ class SyncScheduler:
     def __init__(self, service: VehicleService) -> None:
         self._service = service
         self._task: asyncio.Task[None] | None = None
+        self._wake = asyncio.Event()
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run())
+
+    def nudge(self) -> None:
+        """Avance le prochain passage."""
+        self._wake.set()
 
     async def stop(self) -> None:
         if self._task is not None:
@@ -419,4 +434,6 @@ class SyncScheduler:
                 delay = await self._service.tick()
             except Exception:
                 logger.exception("scheduler_tick_failed")
-            await asyncio.sleep(delay.total_seconds())
+            self._wake.clear()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._wake.wait(), delay.total_seconds())

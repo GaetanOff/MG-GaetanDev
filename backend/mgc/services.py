@@ -18,6 +18,7 @@ from mgc.core.db import build_engine, build_session_factory, utcnow
 from mgc.core.ratelimit import SlidingWindowLimiter
 from mgc.notifications.service import Notifier
 from mgc.settings.preferences import Preferences, load_preferences
+from mgc.vehicle.messages import MessageWatcher
 from mgc.vehicle.models import AppMeta
 from mgc.vehicle.service import SyncScheduler, VehicleService
 
@@ -45,6 +46,9 @@ class Services:
         self.vehicles = VehicleService(self.sessions, settings, self.notifier)
         self.commands = CommandService(self.sessions, self.vehicles, self.notifier)
         self.scheduler = SyncScheduler(self.vehicles)
+        self.messages = MessageWatcher(
+            self.sessions, settings, self.notifier, self.vehicles, on_start=self.scheduler.nudge
+        )
         self.preferences = Preferences()
 
         self.login_limiter_ip = SlidingWindowLimiter(LOGINS_PER_IP, 300)
@@ -64,9 +68,11 @@ class Services:
         else:
             await self._start_live()
         self.scheduler.start()
+        self.messages.start()
         logger.info("started", extra={"mode": self.settings.app_mode})
 
     async def stop(self) -> None:
+        await self.messages.stop()
         await self.scheduler.stop()
         await self.commands.shutdown()
         await self.vehicles.shutdown()

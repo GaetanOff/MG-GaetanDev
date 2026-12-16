@@ -158,6 +158,9 @@ function Details({ vehicle }: { vehicle: Vehicle }) {
         <Row label="Habitacle">
           {values.interior_temp_c !== undefined && `${values.interior_temp_c} °C`}
         </Row>
+        <Row label="Moteur">
+          {values.engine_running !== undefined && (values.engine_running ? 'Allumé' : 'Éteint')}
+        </Row>
         <Row label="Climatisation">
           {values.climate ? CLIMATE[values.climate] : undefined}
         </Row>

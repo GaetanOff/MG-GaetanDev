@@ -30,6 +30,8 @@ un propriétaire de MG3 Hybrid européenne, et un second relevé complet de MG3 
 | Ventilation, sièges chauffants | Oui | Propriétaire MY25.5 |
 | Chaud, froid à distance | Partiel sur MY25.5 | Voir « Climatisation » |
 | Lunette arrière, appel lumineux | Exposés par l'API | Aucun retour sur MG3 |
+| Alertes d'anomalie | Oui | Un propriétaire : défaut de capteur de pneus |
+| Alertes de démarrage, d'alarme, de déplacement | Exposées par l'API | Aucun retour sur MG3 |
 
 ## Accès à l'API
 
@@ -42,9 +44,10 @@ Passerelle européenne : `https://gateway-mg-eu.soimt.com/api.app/v1/`.
 | `/vehicle/status/cache` | GET | Synchronisation régulière, **ne réveille pas la voiture** |
 | `/vehicle/status` | GET | Lecture directe, **réveille la voiture** |
 | `/vehicle/control` | POST | Commandes |
+| `/message/list` | GET | Messages de MG, **ne réveille pas la voiture** |
+| `/vehicle/alarmSwitch` | GET, PUT | Types d'alerte activés chez MG |
 
-Les endpoints de charge, de messages et d'alarmes existent aussi. Ils ne sont pas utilisés : la MG3
-n'est pas rechargeable.
+Les endpoints de charge existent aussi. Ils ne sont pas utilisés : la MG3 n'est pas rechargeable.
 
 ### Authentification et session
 
@@ -125,6 +128,25 @@ Tant que la climatisation tourne, les autres commandes sont refusées (code 3).
 
 Aucune source ne dit si le moteur thermique démarre. L'application avertit donc de ne pas lancer la
 climatisation dans un local fermé.
+
+### Alertes et démarrages
+
+MG dépose ses messages dans une boîte liée au compte. MG Companion la lit chaque minute, sans marquer
+les messages comme lus ni les supprimer : ils restent visibles dans l'application officielle.
+
+- Le type `323` signale un démarrage. Les autres codes ne sont pas documentés : tout autre message est
+  présenté comme une alerte, avec le titre de MG, en anglais. Rien n'est ignoré en silence.
+- MG n'envoie que les alertes activées sur le compte : anomalie (0), déplacement (1), zone (2),
+  démarrage (3). **Réglages > Activer chez MG** active les trois utiles, sans toucher aux autres.
+- L'heure des messages est en heure d'Europe centrale, sans indication de fuseau.
+
+**Incertitude sur MG3.** L'auteur de l'application Homey cite la MG S6, la MG S5, la MG4 et la HS
+rechargeable comme envoyant les démarrages, pas la MG3. Aucun témoignage n'a été trouvé sur une alarme
+antivol. Le plus sûr est de comparer avec ce que l'application officielle vous envoie.
+
+**Limites.** Le délai est d'environ une minute, en plus de celui de MG. Quand l'application officielle
+reprend la session, les alertes attendent jusqu'à 15 minutes : elles arrivent ensuite, avec leur heure.
+Ce service ne remplace ni une alarme ni un traceur.
 
 ## Choix d'intégration
 

@@ -245,6 +245,8 @@ async def reset_demo_history(
     vehicle.last_success_at = vehicle.last_live_at = now
     vehicle.last_error_code = None
     vehicle.active_alerts = []
+    vehicle.last_message_id = None
+    vehicle.messages_checked_at = None
     db.add_all(
         [
             *sim.snapshots,

@@ -7,6 +7,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import {
+  type AlarmSwitches,
   ApiError,
   type AppConfig,
   type Command,
@@ -60,6 +61,7 @@ export const keys = {
   notifications: ['notifications'] as const,
   preferences: ['preferences'] as const,
   saic: ['saic'] as const,
+  alarms: ['alarms'] as const,
 }
 
 export function useUser() {
@@ -240,6 +242,22 @@ export function useForgetSaic() {
   })
 }
 
+export const useAlarmSwitches = () =>
+  useQuery({
+    queryKey: keys.alarms,
+    queryFn: () => get<AlarmSwitches>('/settings/alarms'),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+
+export function useEnableAlarms() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => post<AlarmSwitches>('/settings/alarms'),
+    onSuccess: (switches) => client.setQueryData(keys.alarms, switches),
+  })
+}
+
 export const useDemoScenario = (enabled: boolean) =>
   useQuery({
     queryKey: ['demo-scenario'],
@@ -254,6 +272,8 @@ export function useSetDemoScenario() {
     onSuccess: (data) => {
       client.setQueryData(['demo-scenario'], data)
       client.invalidateQueries({ queryKey: keys.dashboard })
+      client.invalidateQueries({ queryKey: keys.notifications })
+      client.invalidateQueries({ queryKey: keys.history })
     },
   })
 }

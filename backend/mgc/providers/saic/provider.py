@@ -9,7 +9,9 @@ from datetime import datetime
 
 from saic_ismart_client_ng import SaicApi
 from saic_ismart_client_ng.api.vehicle import VehicleControlResp, VinInfo
+from saic_ismart_client_ng.api.vehicle.alarm import AlarmSwitch, AlarmSwitchReq
 
+from mgc.core.crypto import sha256_hex
 from mgc.core.db import utcnow
 from mgc.providers.base import (
     CommandBusy,
@@ -22,19 +24,26 @@ from mgc.providers.base import (
     VehicleProvider,
 )
 from mgc.providers.saic.mapper import (
+    ALARM_FAULT,
+    ALARM_MOTION,
+    ALARM_START,
     MG3_SERIES,
     SensorMap,
     model_config,
+    to_alarm_switches,
     to_identity,
+    to_message,
     to_status,
 )
 from mgc.providers.saic.session import SaicSession
 from mgc.vehicle.domain import (
+    AlarmSwitches,
     ClimateMode,
     CommandType,
     ReadSource,
     VehicleCommand,
     VehicleIdentity,
+    VehicleMessage,
     VehicleStatus,
 )
 
@@ -46,6 +55,8 @@ _TEMPERATURE_COLD = 2
 _TEMPERATURE_HOT = 14
 _SEAT_ON_LEVEL = 1
 _FAN_SETTLE_SECONDS = 3.0
+_MESSAGE_PAGE_SIZE = 10
+_MESSAGE_PAGES = 3
 
 
 class SaicVehicleProvider(VehicleProvider):
@@ -63,6 +74,7 @@ class SaicVehicleProvider(VehicleProvider):
         self._clock = clock
         self._vin: str | None = None
         self._sensors = SensorMap()
+        self._only_vehicle = True
 
     @property
     def session(self) -> SessionInfo:
@@ -112,6 +124,63 @@ class SaicVehicleProvider(VehicleProvider):
             return self._reply(await self._send(vin, command))
         finally:
             self._session.listener.on_control_accepted = None
+
+    async def read_messages(self, *, until_id: str | None) -> list[VehicleMessage]:
+        vin = await self._require_vin(user_initiated=False)
+        found: dict[str, VehicleMessage] = {}
+        for page in range(1, _MESSAGE_PAGES + 1):
+            reply = await self._session.call(
+                lambda api, page=page: api.get_alarm_list(  # type: ignore[misc]
+                    page_num=page, page_size=_MESSAGE_PAGE_SIZE
+                ),
+                user_initiated=False,
+            )
+            entries = reply.messages if reply else []
+            for entry in entries:
+                message = to_message(entry, now=self._clock())
+                if message is None:
+                    continue
+                if message.id == until_id:
+                    return list(found.values())
+                if self._is_mine(entry.vin, vin):
+                    found.setdefault(message.id, message)
+            # Première relève : une page suffit, il n'y a pas de repère à rejoindre.
+            if until_id is None or len(entries) < _MESSAGE_PAGE_SIZE:
+                break
+        return list(found.values())
+
+    def _is_mine(self, message_vin: str | None, vin: str) -> bool:
+        """Écarte les messages d'une autre voiture du compte."""
+        return self._only_vehicle or not message_vin or message_vin == vin
+
+    async def read_alarm_switches(self) -> AlarmSwitches:
+        return to_alarm_switches(await self._alarm_switches(user_initiated=False))
+
+    async def enable_alarms(self) -> AlarmSwitches:
+        vin = await self._require_vin(user_initiated=True)
+        current = await self._alarm_switches(user_initiated=True)
+        wanted = {ALARM_FAULT, ALARM_START}
+        # Le déplacement n'est activé que si la voiture le propose.
+        wanted |= {ALARM_MOTION} & {switch.alarmType for switch in current}
+        # La liste est renvoyée en entier : les réglages que l'on ne touche pas sont préservés.
+        switches = [switch for switch in current if switch.alarmType not in wanted]
+        switches += [
+            AlarmSwitch(alarmType=type_, alarmSwitch=1, functionSwitch=1)
+            for type_ in sorted(wanted)
+        ]
+        body = AlarmSwitchReq(vin=sha256_hex(vin), alarmSwitchList=switches)
+        await self._session.call(
+            lambda api: api.execute_api_call_no_result("PUT", "/vehicle/alarmSwitch", body=body),
+            user_initiated=True,
+        )
+        return to_alarm_switches(await self._alarm_switches(user_initiated=True))
+
+    async def _alarm_switches(self, *, user_initiated: bool) -> list[AlarmSwitch]:
+        vin = await self._require_vin(user_initiated=user_initiated)
+        reply = await self._session.call(
+            lambda api: api.get_alarm_switch(vin), user_initiated=user_initiated
+        )
+        return reply.alarmSwitchList
 
     async def close(self) -> None:
         await self._session.close()
@@ -169,6 +238,7 @@ class SaicVehicleProvider(VehicleProvider):
         identity = to_identity(vehicle)
         self._vin = identity.vin
         self._sensors = SensorMap.from_config(model_config(vehicle))
+        self._only_vehicle = len(reply.vinList) == 1
         return identity
 
 

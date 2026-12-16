@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.history.models import Trip
@@ -85,6 +85,16 @@ async def _derive_history(
     created = track(open_trip, previous, current)
     if created is not None:
         created.vehicle_id = vehicle.id
+        # Si MG a signalé le démarrage, l'heure de départ est connue au lieu d'être encadrée.
+        started_at = await db.scalar(
+            select(func.min(Event.occurred_at)).where(
+                Event.vehicle_id == vehicle.id,
+                Event.type == EventType.VEHICLE_START,
+                Event.occurred_at > previous.captured_at,
+                Event.occurred_at < current.captured_at,
+            )
+        )
+        created.started_at = started_at or created.started_at
         db.add(created)
     if refuelled_between(previous, current):
         db.add(refuel_event(vehicle.id, previous, current, tank_l))

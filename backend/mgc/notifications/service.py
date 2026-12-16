@@ -57,10 +57,16 @@ class Notifier:
         body: str,
         occurred_at: datetime,
         url: str = "/",
+        external_id: str | None = None,
+        allowed: bool = True,
+        urgent: bool = False,
     ) -> None:
-        """Ajoute un événement au journal, et le notifie si les préférences l'autorisent."""
+        """Ajoute un événement au journal, et le notifie si les préférences l'autorisent.
+
+        `allowed` à False le range dans l'historique sans prévenir personne.
+        """
         preferences = await load_preferences(db)
-        enabled = bool(getattr(preferences, f"notify_{type.value}", False))
+        enabled = allowed and bool(getattr(preferences, f"notify_{type.value}", False))
         db.add(
             Event(
                 vehicle_id=vehicle_id,
@@ -69,15 +75,21 @@ class Notifier:
                 body=body,
                 occurred_at=occurred_at,
                 notified=enabled,
+                external_id=external_id,
             )
         )
         await db.flush()
         if enabled and self._settings.push_enabled:
-            task = asyncio.create_task(self.push(title=title, body=body, url=url, tag=type.value))
+            # Une étiquette identique remplace la notification précédente : chaque message MG a la
+            # sienne, pour qu'une seconde alerte n'efface pas la première.
+            tag = f"{type.value}-{external_id}" if external_id else type.value
+            task = asyncio.create_task(
+                self.push(title=title, body=body, url=url, tag=tag, urgent=urgent)
+            )
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
-    async def push(self, *, title: str, body: str, url: str, tag: str) -> int:
+    async def push(self, *, title: str, body: str, url: str, tag: str, urgent: bool = False) -> int:
         """Envoie à tous les appareils abonnés. Renvoie le nombre d'envois acceptés."""
         async with self._sessions() as db:
             subscriptions = (await db.scalars(select(PushSubscription))).all()
@@ -85,7 +97,7 @@ class Notifier:
             expired = []
             accepted = 0
             for subscription in subscriptions:
-                status = await asyncio.to_thread(self._send, subscription, payload)
+                status = await asyncio.to_thread(self._send, subscription, payload, urgent)
                 if status in (404, 410):
                     expired.append(subscription.id)
                 elif status is not None and status < 300:
@@ -95,7 +107,9 @@ class Notifier:
                 await db.commit()
         return accepted
 
-    def _send(self, subscription: PushSubscription, payload: str) -> int | None:
+    def _send(
+        self, subscription: PushSubscription, payload: str, urgent: bool = False
+    ) -> int | None:
         """Envoie une notification. Renvoie le statut du service push, ou None sans réponse."""
         key = self._settings.vapid_private_key
         if key is None:
@@ -110,6 +124,7 @@ class Notifier:
                 vapid_private_key=key.get_secret_value(),
                 vapid_claims={"sub": self._settings.vapid_subject or ""},
                 ttl=_PUSH_TTL_SECONDS,
+                headers={"Urgency": "high" if urgent else "normal"},
                 timeout=10,
             )
             return int(response.status_code)

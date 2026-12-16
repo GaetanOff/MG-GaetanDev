@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
+from itertools import takewhile
 from typing import Any
 
 from mgc.core.db import utcnow
@@ -21,14 +23,17 @@ from mgc.providers.base import (
     VehicleUnreachable,
 )
 from mgc.vehicle.domain import (
+    AlarmSwitches,
     Climate,
     ClimateMode,
     CommandCapability,
     CommandType,
     Evidence,
+    MessageKind,
     ReadSource,
     VehicleCommand,
     VehicleIdentity,
+    VehicleMessage,
     VehicleStatus,
 )
 
@@ -58,6 +63,10 @@ _CLIMATES = {
 }
 
 
+def _message(kind: MessageKind, title: str, sent_at: datetime) -> VehicleMessage:
+    return VehicleMessage(id=f"demo-{uuid.uuid4().hex}", kind=kind, title=title, sent_at=sent_at)
+
+
 class DemoScenario(StrEnum):
     """Situations à provoquer pour parcourir tous les états de l'interface."""
 
@@ -69,6 +78,8 @@ class DemoScenario(StrEnum):
     PAUSED = "paused"
     COMMAND_FAILS = "command_fails"
     COMMAND_UNCONFIRMED = "command_unconfirmed"
+    STARTED = "started"
+    ALARM = "alarm"
 
 
 class DemoVehicleProvider(VehicleProvider):
@@ -85,11 +96,29 @@ class DemoVehicleProvider(VehicleProvider):
         self._climate_until: datetime | None = None
         self._paused_until: datetime | None = None
         self.scenario = DemoScenario.NORMAL
+        self._messages = [
+            _message(MessageKind.ALARM, "Tire pressure warning", clock() - timedelta(days=9)),
+        ]
+        self._alarms = AlarmSwitches(start=False, fault=True, motion=False)
 
     def set_scenario(self, scenario: DemoScenario) -> None:
         self.scenario = scenario
         is_open = scenario is DemoScenario.OPEN
-        self._apply(locked=not is_open, door_driver=is_open, boot=is_open, window_driver=is_open)
+        started = scenario is DemoScenario.STARTED
+        self._apply(
+            locked=not (is_open or started),
+            door_driver=is_open,
+            boot=is_open,
+            window_driver=is_open,
+            engine_running=started,
+            handbrake=not started,
+        )
+        if started:
+            self._messages.insert(0, _message(MessageKind.START, "Vehicle Start", self._clock()))
+        if scenario is DemoScenario.ALARM:
+            self._messages.insert(
+                0, _message(MessageKind.ALARM, "Vehicle moved while parked", self._clock())
+            )
         self._paused_until = (
             self._clock() + timedelta(minutes=12) if scenario is DemoScenario.PAUSED else None
         )
@@ -123,6 +152,20 @@ class DemoVehicleProvider(VehicleProvider):
             return CommandReply(status=self._current())
         self._perform(command)
         return CommandReply(status=self._current())
+
+    async def read_messages(self, *, until_id: str | None) -> list[VehicleMessage]:
+        self._raise_for_scenario()
+        return list(takewhile(lambda message: message.id != until_id, self._messages))
+
+    async def read_alarm_switches(self) -> AlarmSwitches:
+        self._raise_for_scenario()
+        return self._alarms
+
+    async def enable_alarms(self) -> AlarmSwitches:
+        await asyncio.sleep(self._latency)
+        self._raise_for_scenario()
+        self._alarms = AlarmSwitches(start=True, fault=True, motion=True)
+        return self._alarms
 
     def _raise_for_scenario(self) -> None:
         match self.scenario:

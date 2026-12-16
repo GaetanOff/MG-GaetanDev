@@ -42,6 +42,8 @@ class Vehicle(Base):
     unlocked_since: Mapped[datetime | None]
     unlocked_alert_sent: Mapped[bool] = mapped_column(default=False)
     active_alerts: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    last_message_id: Mapped[str | None] = mapped_column(String(64))
+    messages_checked_at: Mapped[datetime | None]
 
 
 class Snapshot(Base):

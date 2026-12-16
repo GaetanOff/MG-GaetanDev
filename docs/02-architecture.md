@@ -80,6 +80,14 @@ La lecture du cache est partielle : elle ne contient pas les portes. Chaque cham
 date d'observation, et une lecture partielle n'efface jamais une valeur connue. L'interface date les
 portes séparément.
 
+### Messages de MG
+
+Une tâche séparée lit la boîte de messages. Chaque message est enregistré une fois, reconnu par son
+identifiant. À la première lecture, les anciens rejoignent l'historique sans être notifiés. Ensuite,
+une alerte est notifiée même reçue en retard, un démarrage seulement s'il a moins de 30 minutes.
+
+Un démarrage avance la prochaine synchronisation et fixe l'heure de départ du trajet, sinon estimée.
+
 ### Trajets et consommation
 
 L'API ne fournit ni trajets ni consommation. Tout est **dérivé** de relevés réels :

@@ -1,5 +1,15 @@
 import clsx from 'clsx'
-import { Bell, Fuel, KeyRound, LockOpen, type LucideIcon, Route, TriangleAlert } from 'lucide-react'
+import {
+  Bell,
+  Fuel,
+  KeyRound,
+  LockOpen,
+  type LucideIcon,
+  Power,
+  Route,
+  Siren,
+  TriangleAlert,
+} from 'lucide-react'
 import { useState } from 'react'
 import { TripSummary } from '@/components/trip-row'
 import { Button } from '@/components/ui/button'
@@ -23,6 +33,8 @@ const EVENT_ICONS: Record<string, LucideIcon> = {
   refuel: Fuel,
   unlocked: LockOpen,
   sync_error: TriangleAlert,
+  alarm: Siren,
+  vehicle_start: Power,
 }
 
 const TONES = { ok: 'text-ok', warn: 'text-warn', danger: 'text-danger', neutral: 'text-muted' }
@@ -125,7 +137,7 @@ function Entry({ entry }: { entry: JournalEntry }) {
     <>
       <EntryIcon icon={EVENT_ICONS[entry.event.type] ?? Bell} />
       <div>
-        <p>{entry.event.title}</p>
+        <p className={clsx(entry.event.type === 'alarm' && 'text-danger')}>{entry.event.title}</p>
         <p className="text-sm text-muted">
           {formatTime(entry.at)} · {entry.event.body}
         </p>

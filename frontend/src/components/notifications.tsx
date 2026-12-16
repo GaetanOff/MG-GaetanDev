@@ -43,7 +43,14 @@ export function NotificationsButton() {
                     className="absolute top-6 -left-3.5 size-1.5 rounded-full bg-warn"
                   />
                 )}
-                <p className={clsx(!item.read_at && 'font-medium')}>{item.title}</p>
+                <p
+                  className={clsx(
+                    !item.read_at && 'font-medium',
+                    item.type === 'alarm' && 'text-danger',
+                  )}
+                >
+                  {item.title}
+                </p>
                 <p className="mt-0.5 text-sm text-muted">{item.body}</p>
                 <p className="mt-1 text-xs text-muted">{formatMoment(item.occurred_at)}</p>
               </li>

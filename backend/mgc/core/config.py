@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     saic_wake_hours: int = Field(default=24, ge=0, le=720)
     saic_refresh_cooldown_seconds: int = Field(default=120, ge=30)
     saic_takeover_pause_seconds: int = Field(default=900, ge=60)
+    # Boîte de messages MG (démarrages, alertes). Ne réveille pas la voiture. 0 : désactivé.
+    saic_message_poll_seconds: int = Field(default=60, ge=0, le=3600)
     saic_min_wake_voltage: float = 12.2
     saic_base_uri: str | None = None
 
@@ -60,6 +62,13 @@ class Settings(BaseSettings):
     @classmethod
     def _strip_origin(cls, value: str) -> str:
         return value.rstrip("/")
+
+    @field_validator("saic_message_poll_seconds")
+    @classmethod
+    def _reasonable_pace(cls, value: int) -> int:
+        if 0 < value < 30:
+            raise ValueError("au moins 30 secondes, ou 0 pour désactiver")
+        return value
 
     @field_validator("timezone")
     @classmethod

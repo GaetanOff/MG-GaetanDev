@@ -13,6 +13,8 @@ class Preferences(BaseModel):
     notify_sync_error: bool = True
     notify_command_failed: bool = True
     notify_vehicle_info: bool = True
+    notify_alarm: bool = True
+    notify_vehicle_start: bool = True
     fan_before_climate: bool = True
     show_hybrid_battery: bool = False
 
@@ -24,6 +26,8 @@ class PreferencesPatch(BaseModel):
     notify_sync_error: bool | None = None
     notify_command_failed: bool | None = None
     notify_vehicle_info: bool | None = None
+    notify_alarm: bool | None = None
+    notify_vehicle_start: bool | None = None
     fan_before_climate: bool | None = None
     show_hybrid_battery: bool | None = None
 

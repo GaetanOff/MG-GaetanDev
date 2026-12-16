@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Annotated
 
@@ -9,8 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from mgc.auth.deps import CurrentUser, require_user
 from mgc.core.crypto import SecretDecryptionError
 from mgc.core.db import Db
-from mgc.core.errors import AppError
-from mgc.providers.base import ProviderError, SessionState
+from mgc.core.errors import AppError, ServiceUnavailable
+from mgc.providers.base import ProviderError, SessionState, VehicleProvider
 from mgc.services import AppServices
 from mgc.settings.models import SaicAccount
 from mgc.settings.preferences import (
@@ -19,6 +20,7 @@ from mgc.settings.preferences import (
     load_preferences,
     save_preferences,
 )
+from mgc.vehicle.domain import AlarmSwitches
 
 router = APIRouter(prefix="/api/settings", tags=["réglages"], dependencies=[Depends(require_user)])
 saic_router = APIRouter(
@@ -55,6 +57,30 @@ async def read_preferences(db: Db) -> Preferences:
 async def update_preferences(patch: PreferencesPatch, services: AppServices, db: Db) -> Preferences:
     services.preferences = await save_preferences(db, patch)
     return services.preferences
+
+
+@router.get("/alarms")
+async def read_alarms(services: AppServices) -> AlarmSwitches:
+    """Alertes activées chez MG."""
+    return await _call_provider(services, lambda provider: provider.read_alarm_switches())
+
+
+@router.post("/alarms")
+async def enable_alarms(user: CurrentUser, services: AppServices) -> AlarmSwitches:
+    services.account_limiter.check(f"alarms:{user.id}")
+    return await _call_provider(services, lambda provider: provider.enable_alarms())
+
+
+async def _call_provider(
+    services: AppServices, operation: Callable[[VehicleProvider], Awaitable[AlarmSwitches]]
+) -> AlarmSwitches:
+    provider = services.vehicles.provider
+    if provider is None:
+        raise ServiceUnavailable("Le compte MG n'est pas configuré.", code="not_configured")
+    try:
+        return await operation(provider)
+    except ProviderError as exc:
+        raise ServiceUnavailable(exc.message, code=exc.code) from exc
 
 
 class SaicAccountIn(BaseModel):

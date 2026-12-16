@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Field, SwitchRow } from '@/components/ui/controls'
 import { Sheet } from '@/components/ui/sheet'
 import { PageTitle, SectionTitle, Skeleton } from '@/components/ui/states'
-import { type Preferences, type User, post } from '@/lib/api'
+import { type AlarmSwitches, type Preferences, type User, post } from '@/lib/api'
 import { formatDayMonth } from '@/lib/format'
 import {
   type PushSupport,
@@ -16,10 +16,12 @@ import {
 } from '@/lib/push'
 import {
   keys,
+  useAlarmSwitches,
   useAppConfig,
   useConnectSaic,
   useDashboard,
   useDemoScenario,
+  useEnableAlarms,
   useForgetSaic,
   usePreferences,
   useSaicAccount,
@@ -186,6 +188,8 @@ const SCENARIOS = [
   ['paused', "Application officielle active"],
   ['command_fails', 'Commandes refusées'],
   ['command_unconfirmed', 'Commandes sans confirmation'],
+  ['started', 'Démarrage de la voiture'],
+  ['alarm', 'Alerte de la voiture'],
 ] as const
 
 function DemoSection() {
@@ -231,6 +235,8 @@ function DemoSection() {
 // Notifications
 
 const NOTIFICATIONS: [keyof Preferences, string, string][] = [
+  ['notify_alarm', 'Alerte de la voiture', 'Anomalie, alarme ou déplacement signalé par MG'],
+  ['notify_vehicle_start', 'Voiture démarrée', 'À chaque démarrage, y compris les vôtres'],
   ['notify_unlocked', 'Voiture restée déverrouillée', 'Après 15 minutes moteur arrêté'],
   ['notify_command_failed', 'Commande échouée', 'Ou restée sans confirmation'],
   ['notify_sync_error', 'Synchronisation interrompue', 'Après environ une heure sans réponse'],
@@ -257,7 +263,66 @@ function NotificationsSection() {
           />
         ))}
       </div>
+      <MgAlarms />
     </Section>
+  )
+}
+
+const ALARM_LABELS: [keyof AlarmSwitches, string][] = [
+  ['start', 'démarrage'],
+  ['fault', 'anomalies'],
+  ['motion', 'déplacement'],
+]
+
+/** MG n'envoie un message que si l'alerte est aussi activée sur le compte MG. */
+function MgAlarms() {
+  const { data, error } = useAlarmSwitches()
+  const enable = useEnableAlarms()
+  const { data: dashboard } = useDashboard()
+
+  if (dashboard?.connection.status === 'not_configured') return null
+  if (error) {
+    return (
+      <p className="mt-3 text-sm text-muted">
+        Impossible de savoir pour l'instant quelles alertes sont activées chez MG.
+      </p>
+    )
+  }
+  if (!data) return <Skeleton className="mt-3 h-12" />
+
+  const list = (wanted: boolean) =>
+    ALARM_LABELS.filter(([key]) => data[key] === wanted).map(([, label]) => label)
+  const on = list(true)
+  const off = list(false)
+  const missing = off.length > 0 || (data.start === null && data.fault === null)
+  return (
+    <div className="mt-3 text-sm text-muted">
+      <p>
+        MG n'envoie que les alertes activées sur votre compte MG.
+        {on.length > 0 && ` Activées : ${on.join(', ')}.`}
+        {off.length > 0 && ` Désactivées : ${off.join(', ')}.`}
+        {data.start === null && data.fault === null && ' Aucune ne l’est pour l’instant.'}
+      </p>
+      {missing && (
+        <Button
+          className="mt-3"
+          pending={enable.isPending}
+          onClick={() =>
+            enable.mutate(undefined, {
+              onSuccess: (switches) =>
+                toast(
+                  switches.start || switches.fault
+                    ? 'Alertes activées chez MG.'
+                    : "MG n'a pas activé les alertes.",
+                ),
+              onError: (cause) => toast.error(message(cause)),
+            })
+          }
+        >
+          Activer chez MG
+        </Button>
+      )}
+    </div>
   )
 }
 

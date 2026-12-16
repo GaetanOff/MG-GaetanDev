@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.auth.deps import require_user
@@ -25,7 +25,7 @@ from mgc.history.stats import (
     period_consumption,
     trip_consumption,
 )
-from mgc.notifications.models import Event
+from mgc.notifications.models import Event, EventType
 from mgc.services import AppServices
 from mgc.vehicle.models import Snapshot
 
@@ -207,7 +207,17 @@ async def read_history(
         ]
     if kind in (None, "event"):
         # L'échec d'une commande figure déjà sur la commande elle-même.
-        events = select(Event).where(Event.vehicle_id == vehicle.id, Event.type != "command_failed")
+        events = select(Event).where(
+            Event.vehicle_id == vehicle.id, Event.type != EventType.COMMAND_FAILED
+        )
+        if kind is None:
+            # Le trajet dit déjà que la voiture a démarré : le répéter doublerait chaque ligne.
+            recorded_trip = exists().where(
+                Trip.vehicle_id == Event.vehicle_id,
+                Trip.started_at <= Event.occurred_at,
+                Trip.ended_at >= Event.occurred_at,
+            )
+            events = events.where(or_(Event.type != EventType.VEHICLE_START, ~recorded_trip))
         if before is not None:
             events = events.where(Event.occurred_at < before)
         entries += [
@@ -217,7 +227,9 @@ async def read_history(
                 at=e.occurred_at,
                 event=EventOut(type=e.type, title=e.title, body=e.body),
             )
-            for e in await db.scalars(events.order_by(Event.occurred_at.desc()).limit(limit))
+            for e in await db.scalars(
+                events.order_by(Event.occurred_at.desc(), Event.id.desc()).limit(limit)
+            )
         ]
     entries.sort(key=lambda entry: entry.at, reverse=True)
     return entries[:limit]

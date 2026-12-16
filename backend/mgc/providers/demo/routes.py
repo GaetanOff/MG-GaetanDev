@@ -43,4 +43,5 @@ async def set_scenario(body: ScenarioBody, services: AppServices, db: Db) -> Sce
         await db.commit()
     else:
         await services.vehicles.sync(live=True, user_initiated=True)
+        await services.messages.check()
     return body

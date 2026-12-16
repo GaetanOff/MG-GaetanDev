@@ -123,6 +123,28 @@ test('chaque situation dégradée est nommée', async ({ page }) => {
   await expect(page.getByText('Porte conducteur, coffre et vitre conducteur ouverts').first()).toBeAttached()
 })
 
+test('une alerte de la voiture arrive dans les notifications et l’historique', async ({ page }) => {
+  await page.goto('/reglages')
+  await page.getByRole('radio', { name: 'Alerte de la voiture' }).click()
+  await page.getByRole('button', { name: /Notifications/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Notifications' })
+  await expect(dialog.getByText('Alerte de la voiture').first()).toBeVisible()
+  await expect(dialog.getByText(/Signalé par MG : «/).first()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.goto('/historique')
+  await page.getByRole('radio', { name: 'Alertes' }).click()
+  await expect(page.getByText('Alerte de la voiture').first()).toBeVisible()
+})
+
+test('les alertes s’activent chez MG depuis les réglages', async ({ page }) => {
+  await page.goto('/reglages')
+  const button = page.getByRole('button', { name: 'Activer chez MG' })
+  await expect(page.getByText(/votre compte MG/)).toBeVisible()
+  if (await button.isVisible()) await button.click()
+  await expect(page.getByText('Activées : démarrage, anomalies, déplacement.')).toBeVisible()
+  await expect(button).toHaveCount(0)
+})
+
 test('l’historique se filtre et se prolonge', async ({ page }) => {
   await page.goto('/historique')
   await page.getByRole('radio', { name: 'Trajets' }).click()

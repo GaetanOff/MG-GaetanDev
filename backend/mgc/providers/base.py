@@ -9,7 +9,13 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
-from mgc.vehicle.domain import VehicleCommand, VehicleIdentity, VehicleStatus
+from mgc.vehicle.domain import (
+    AlarmSwitches,
+    VehicleCommand,
+    VehicleIdentity,
+    VehicleMessage,
+    VehicleStatus,
+)
 
 
 class SessionState(StrEnum):
@@ -124,6 +130,21 @@ class VehicleProvider(ABC):
         `on_accepted` est appelé quand le serveur a pris la commande en charge.
         Une réponse ne prouve pas l'effet : le service appelant relit l'état.
         """
+
+    @abstractmethod
+    async def read_messages(self, *, until_id: str | None) -> list[VehicleMessage]:
+        """Messages de MG, du plus récent au plus ancien, jusqu'à `until_id` exclu.
+
+        Ne réveille pas la voiture et ne modifie pas les messages.
+        """
+
+    @abstractmethod
+    async def read_alarm_switches(self) -> AlarmSwitches:
+        """Alertes activées chez MG pour ce véhicule."""
+
+    @abstractmethod
+    async def enable_alarms(self) -> AlarmSwitches:
+        """Active chez MG les alertes disponibles, et renvoie l'état relu."""
 
     async def close(self) -> None:
         return None
