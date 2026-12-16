@@ -183,6 +183,8 @@ async def test_same_key_sends_once_and_parallel_is_refused(demo_settings: Settin
             client, "POST", "/api/commands", {"type": "lock", "idempotency_key": "autre-cle"}
         )
         assert other.status_code == 409
+        reused = await send(client, "POST", "/api/commands", {**body, "type": "climate_stop"})
+        assert reused.json()["error"]["code"] == "idempotency_key_reused"
 
 
 async def test_incomplete_command_is_refused(demo_settings: Settings) -> None:

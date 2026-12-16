@@ -122,7 +122,13 @@ class CommandService:
                     Command.user_id == user_id, Command.idempotency_key == idempotency_key
                 )
             )
+            params = command.params.model_dump(mode="json", exclude_none=True)
             if existing is not None:
+                if (existing.type, existing.params) != (command.type.value, params):
+                    raise Conflict(
+                        "Cette demande a déjà servi à une autre commande.",
+                        code="idempotency_key_reused",
+                    )
                 return existing
             vehicle = await self._vehicles.require_vehicle(db)
             _check_available(command, vehicle)
@@ -134,7 +140,7 @@ class CommandService:
                 user_id=user_id,
                 idempotency_key=idempotency_key,
                 type=command.type,
-                params=command.params.model_dump(mode="json", exclude_none=True),
+                params=params,
             )
             db.add(row)
             self._tasks[row.id] = None
