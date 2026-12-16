@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from sqlalchemy import select
+
+from mgc.auth.deps import (
+    CurrentAuth,
+    CurrentUser,
+    clear_session_cookie,
+    client_ip,
+    cookie_name,
+    set_session_cookie,
+)
+from mgc.auth.models import User
+from mgc.auth.service import (
+    authenticate,
+    change_password,
+    close_session,
+    has_user,
+    normalize_email,
+    open_session,
+)
+from mgc.core.config import AppMode
+from mgc.core.db import Db, utcnow
+from mgc.core.errors import NotFound
+from mgc.services import AppServices
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+demo_router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+Password = Annotated[SecretStr, Field(min_length=1, max_length=256)]
+
+
+class LoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: Annotated[str, Field(min_length=3, max_length=254)]
+    password: Password
+
+
+class PasswordChangeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: Password
+    new_password: Password
+
+
+class UserOut(BaseModel):
+    email: str
+    mode: AppMode
+
+
+class StatusOut(BaseModel):
+    mode: AppMode
+    has_user: bool
+
+
+@router.get("/status")
+async def read_status(services: AppServices, db: Db) -> StatusOut:
+    """Ce que l'écran de connexion doit savoir avant toute session."""
+    return StatusOut(mode=services.settings.app_mode, has_user=await has_user(db))
+
+
+@router.post("/login")
+async def login(
+    body: LoginIn, request: Request, response: Response, services: AppServices, db: Db
+) -> UserOut:
+    account_key = f"account:{normalize_email(body.email)}"
+    services.login_limiter_ip.check(client_ip(request))
+    services.login_limiter_account.check(account_key)
+    user = await authenticate(db, body.email, body.password.get_secret_value())
+    services.login_limiter_account.reset(account_key)
+    token = await open_session(db, user, services.settings, utcnow())
+    set_session_cookie(response, token, services.settings)
+    return UserOut(email=user.email, mode=services.settings.app_mode)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(request: Request, response: Response, services: AppServices, db: Db) -> None:
+    token = request.cookies.get(cookie_name(services.settings))
+    if token:
+        await close_session(db, token)
+    clear_session_cookie(response, services.settings)
+
+
+@router.get("/me")
+async def me(user: CurrentUser, services: AppServices) -> UserOut:
+    return UserOut(email=user.email, mode=services.settings.app_mode)
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+async def update_password(
+    body: PasswordChangeIn, auth: CurrentAuth, services: AppServices, db: Db
+) -> None:
+    user, session = auth
+    services.login_limiter_account.check(f"password:{user.id}")
+    await change_password(
+        db,
+        user,
+        session,
+        body.current_password.get_secret_value(),
+        body.new_password.get_secret_value(),
+    )
+
+
+@demo_router.post("/demo")
+async def demo_login(
+    request: Request, response: Response, services: AppServices, db: Db
+) -> UserOut:
+    """Ouvre la démonstration sans mot de passe. Route absente du mode live."""
+    services.login_limiter_ip.check(client_ip(request))
+    user = await db.scalar(select(User).order_by(User.created_at).limit(1))
+    if user is None:
+        raise NotFound
+    token = await open_session(db, user, services.settings, utcnow())
+    set_session_cookie(response, token, services.settings)
+    return UserOut(email=user.email, mode=services.settings.app_mode)

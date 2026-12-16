@@ -1,0 +1,13 @@
+*
+!backend/mgc
+!backend/pyproject.toml
+!backend/uv.lock
+!frontend
+frontend/node_modules
+frontend/dist
+frontend/design
+frontend/e2e
+frontend/playwright.config.ts
+frontend/playwright-report
+frontend/test-results
+**/__pycache__

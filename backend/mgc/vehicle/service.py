@@ -1,0 +1,422 @@
+"""Synchronisation du véhicule et vue consolidée."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from mgc.core.config import Settings
+from mgc.core.crypto import sha256_hex
+from mgc.core.db import SessionFactory, utcnow
+from mgc.core.errors import ServiceUnavailable, TooManyRequests
+from mgc.notifications.models import EventType
+from mgc.notifications.service import Notifier
+from mgc.providers.base import (
+    EmptyStatus,
+    InvalidCredentials,
+    ProviderError,
+    ServiceDown,
+    SessionState,
+    SessionTakenOver,
+    VehicleProvider,
+    VehicleUnreachable,
+)
+from mgc.vehicle.alerts import evaluate
+from mgc.vehicle.domain import VehicleIdentity, VehicleStatus
+from mgc.vehicle.models import Vehicle
+from mgc.vehicle.state import current_values, ingest, observed_at
+
+logger = logging.getLogger(__name__)
+
+_FAILURES_BEFORE_ALERT = 4
+_DRIVING_INTERVAL = timedelta(minutes=5)
+_DOOR_FIELDS = ("door_driver", "door_passenger", "door_rear_left", "door_rear_right", "boot")
+
+
+class ConnectionStatus(StrEnum):
+    NOT_CONFIGURED = "not_configured"
+    SYNCING = "syncing"
+    PAUSED = "paused"
+    ERROR = "error"
+    UNAVAILABLE = "unavailable"
+    STALE = "stale"
+    ONLINE = "online"
+
+
+class Connection(BaseModel):
+    status: ConnectionStatus
+    error_code: str | None = None
+    message: str | None = None
+    captured_at: datetime | None = None
+    last_sync_at: datetime | None = None
+    paused_until: datetime | None = None
+    refresh_available_at: datetime | None = None
+
+
+class CommandView(BaseModel):
+    type: str
+    evidence: str
+    confirmed_at: datetime | None
+
+
+class VehicleView(BaseModel):
+    name: str
+    model_year: str | None
+    series: str | None
+    color: str | None
+    vin_suffix: str
+    values: dict[str, Any]
+    doors_observed_at: datetime | None
+    locked_observed_at: datetime | None
+    commands: list[CommandView]
+
+
+_ERROR_MESSAGES = {
+    error.code: error.message
+    for error in (VehicleUnreachable, ServiceDown, InvalidCredentials, EmptyStatus)
+}
+
+
+class VehicleService:
+    def __init__(
+        self,
+        sessions: SessionFactory,
+        settings: Settings,
+        notifier: Notifier,
+        *,
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._sessions = sessions
+        self._settings = settings
+        self._notifier = notifier
+        self._clock = clock
+        self.provider: VehicleProvider | None = None
+        self.vehicle_id: int | None = None
+        self._refresh_task: asyncio.Task[None] | None = None
+        self._last_wake_attempt: datetime | None = None
+        self._last_refresh_request: datetime | None = None
+        self._failures = 0
+        self._error_reported = False
+        # Erreur survenue avant que la voiture soit connue : elle n'a pas encore de ligne en base.
+        self._early_error: str | None = None
+
+    # Fournisseur
+
+    async def set_provider(self, provider: VehicleProvider | None) -> None:
+        previous, self.provider = self.provider, provider
+        self._failures = 0
+        self._error_reported = False
+        self._early_error = None
+        self._last_refresh_request = None
+        if previous is not None:
+            await previous.close()
+
+    async def register(self, db: AsyncSession, identity: VehicleIdentity) -> Vehicle:
+        vin_hash = sha256_hex(identity.vin)
+        vehicle = await db.scalar(select(Vehicle).where(Vehicle.vin_hash == vin_hash))
+        if vehicle is None:
+            vehicle = Vehicle(
+                vin_hash=vin_hash, vin_suffix=identity.vin[-6:], state={}, active_alerts=[]
+            )
+            db.add(vehicle)
+        vehicle.name = identity.name
+        vehicle.model_year = identity.model_year
+        vehicle.series = identity.series
+        vehicle.color = identity.color
+        vehicle.commands = [c.model_dump(mode="json") for c in identity.commands]
+        await db.flush()
+        self.vehicle_id = vehicle.id
+        return vehicle
+
+    async def require_vehicle(self, db: AsyncSession) -> Vehicle:
+        vehicle = await self.find_vehicle(db)
+        if vehicle is None:
+            raise ServiceUnavailable("Aucune voiture n'est encore synchronisée.", code="no_vehicle")
+        return vehicle
+
+    async def find_vehicle(self, db: AsyncSession) -> Vehicle | None:
+        if self.vehicle_id is not None:
+            return await db.get(Vehicle, self.vehicle_id)
+        vehicle = await db.scalar(select(Vehicle).order_by(Vehicle.id.desc()).limit(1))
+        if vehicle is not None:
+            self.vehicle_id = vehicle.id
+        return vehicle
+
+    # Synchronisation
+
+    @property
+    def refreshing(self) -> bool:
+        return self._refresh_task is not None and not self._refresh_task.done()
+
+    async def request_refresh(self) -> None:
+        """Lance une lecture directe à la demande de l'utilisateur."""
+        if self.provider is None:
+            raise ServiceUnavailable("Le compte MG n'est pas configuré.", code="not_configured")
+        if self.refreshing:
+            return
+        available_at = self._refresh_available_at()
+        if available_at is not None:
+            wait = int((available_at - self._clock()).total_seconds()) + 1
+            raise TooManyRequests(
+                wait, f"Attendez {wait} s avant de réveiller à nouveau la voiture."
+            )
+        self._last_refresh_request = self._clock()
+        self._refresh_task = asyncio.create_task(self.sync(live=True, user_initiated=True))
+
+    def _refresh_available_at(self) -> datetime | None:
+        if self._last_refresh_request is None:
+            return None
+        cooldown = timedelta(seconds=self._settings.saic_refresh_cooldown_seconds)
+        available_at = self._last_refresh_request + cooldown
+        return available_at if available_at > self._clock() else None
+
+    async def tick(self) -> timedelta:
+        """Passage régulier. Renvoie le délai avant le suivant, plus court pendant un trajet."""
+        interval = timedelta(minutes=self._settings.saic_poll_minutes)
+        if self.provider is None or self.refreshing:
+            return interval
+        async with self._sessions() as db:
+            live = self._should_wake(await self.find_vehicle(db))
+        if live:
+            self._last_wake_attempt = self._clock()
+        await self.sync(live=live, user_initiated=False)
+        driving = await self._watch_vehicle()
+        return min(interval, _DRIVING_INTERVAL) if driving else interval
+
+    def _should_wake(self, vehicle: Vehicle | None) -> bool:
+        if self._settings.saic_wake_hours == 0 or self._settings.is_demo or vehicle is None:
+            return False
+        stamps = [s for s in (vehicle.last_live_at, self._last_wake_attempt) if s is not None]
+        interval = timedelta(hours=self._settings.saic_wake_hours)
+        if stamps and self._clock() - max(stamps) < interval:
+            return False
+        voltage = vehicle.state.get("aux_battery_v", {}).get("v")
+        return voltage is None or voltage >= self._settings.saic_min_wake_voltage
+
+    async def sync(self, *, live: bool, user_initiated: bool) -> None:
+        provider = self.provider
+        if provider is None:
+            return
+        try:
+            async with self._sessions() as db:
+                if await self.find_vehicle(db) is None:
+                    await self.register(db, await provider.identify())
+                    await db.commit()
+            if live:
+                await self._read_live(provider, user_initiated=user_initiated)
+            else:
+                await self._store(await provider.read_cached(), live=False)
+        except ProviderError as exc:
+            await self._record_failure(exc, user_initiated=user_initiated)
+        except Exception:
+            logger.exception("sync_failed")
+            await self._record_failure(ProviderError(), user_initiated=user_initiated)
+        else:
+            await self._record_success()
+
+    async def _read_live(self, provider: VehicleProvider, *, user_initiated: bool) -> None:
+        try:
+            status = await provider.read_live(user_initiated=user_initiated)
+        except VehicleUnreachable:
+            # La voiture dort : le dernier état connu de MG reste utile. L'utilisateur qui a
+            # demandé une lecture directe doit tout de même savoir qu'elle a échoué.
+            await self._store(await provider.read_cached(), live=False)
+            if user_initiated:
+                raise
+        else:
+            await self._store(status, live=True)
+
+    async def record_status(self, status: VehicleStatus) -> None:
+        """Enregistre un état reçu hors synchronisation, en réponse à une commande."""
+        await self._store(status, live=True)
+
+    async def _store(self, status: VehicleStatus, *, live: bool) -> None:
+        now = self._clock()
+        async with self._sessions() as db:
+            vehicle = await self.require_vehicle(db)
+            await ingest(db, vehicle, status, now=now, tank_l=self._settings.tank_capacity_l)
+            if live:
+                vehicle.last_live_at = now
+            await db.commit()
+
+    async def _record_success(self) -> None:
+        self._failures = 0
+        self._error_reported = False
+        self._early_error = None
+        now = self._clock()
+        async with self._sessions() as db:
+            vehicle = await self.require_vehicle(db)
+            vehicle.last_attempt_at = vehicle.last_success_at = now
+            vehicle.last_error_code = None
+            await db.commit()
+
+    async def _record_failure(self, exc: ProviderError, *, user_initiated: bool) -> None:
+        logger.info("sync_error", extra={"code": exc.code, "user_initiated": user_initiated})
+        now = self._clock()
+        async with self._sessions() as db:
+            vehicle = await self.find_vehicle(db)
+            if vehicle is None:
+                self._early_error = exc.code
+                return
+            vehicle.last_attempt_at = vehicle.last_error_at = now
+            vehicle.last_error_code = exc.code
+            # L'application officielle a simplement repris la main : ce n'est pas un incident.
+            if not isinstance(exc, SessionTakenOver):
+                self._failures += 1
+                await self._alert_failure(db, vehicle.id, exc, now)
+            await db.commit()
+
+    async def _alert_failure(
+        self, db: AsyncSession, vehicle_id: int, exc: ProviderError, now: datetime
+    ) -> None:
+        urgent = isinstance(exc, InvalidCredentials)
+        if self._error_reported or not (urgent or self._failures >= _FAILURES_BEFORE_ALERT):
+            return
+        self._error_reported = True
+        await self._notifier.notify(
+            db,
+            vehicle_id=vehicle_id,
+            type=EventType.SYNC_ERROR,
+            title="Synchronisation interrompue",
+            body=exc.message,
+            occurred_at=now,
+            url="/reglages" if urgent else "/",
+        )
+
+    async def _watch_vehicle(self) -> bool:
+        """Surveille le verrouillage et les niveaux. Renvoie True si la voiture roule."""
+        now = self._clock()
+        async with self._sessions() as db:
+            vehicle = await self.find_vehicle(db)
+            if vehicle is None:
+                return False
+            values = current_values(vehicle, now)
+            driving = bool(values.get("engine_running"))
+            if values.get("locked") is not False or driving:
+                vehicle.unlocked_since = None
+                vehicle.unlocked_alert_sent = False
+            else:
+                seen = observed_at(vehicle, "locked") or now
+                vehicle.unlocked_since = vehicle.unlocked_since or seen
+                delay = timedelta(minutes=self._settings.unlocked_alert_minutes)
+                if not vehicle.unlocked_alert_sent and now - vehicle.unlocked_since >= delay:
+                    vehicle.unlocked_alert_sent = True
+                    local = seen.astimezone(self._settings.tz)
+                    await self._notifier.notify(
+                        db,
+                        vehicle_id=vehicle.id,
+                        type=EventType.UNLOCKED,
+                        title="Voiture déverrouillée",
+                        body=f"Elle n'était pas verrouillée au dernier contact, à {local:%H:%M}.",
+                        occurred_at=now,
+                        url="/commandes",
+                    )
+            raised, vehicle.active_alerts = evaluate(values, vehicle.active_alerts)
+            for title, body in raised:
+                await self._notifier.notify(
+                    db,
+                    vehicle_id=vehicle.id,
+                    type=EventType.VEHICLE_INFO,
+                    title=title,
+                    body=body,
+                    occurred_at=now,
+                )
+            await db.commit()
+        return driving
+
+    # Lecture
+
+    def connection(self, vehicle: Vehicle | None) -> Connection:
+        captured_at = vehicle.captured_at if vehicle else None
+        connection = Connection(
+            status=ConnectionStatus.ONLINE,
+            captured_at=captured_at,
+            last_sync_at=vehicle.last_success_at if vehicle else None,
+            refresh_available_at=self._refresh_available_at(),
+        )
+        session = self.provider.session if self.provider else None
+        if session is None or session.state is SessionState.NOT_CONFIGURED:
+            connection.status = ConnectionStatus.NOT_CONFIGURED
+            return connection
+        if self.refreshing:
+            connection.status = ConnectionStatus.SYNCING
+            return connection
+        if session.state is SessionState.PAUSED:
+            connection.status = ConnectionStatus.PAUSED
+            connection.message = SessionTakenOver.message
+            connection.paused_until = session.paused_until
+            return connection
+
+        error = vehicle.last_error_code if vehicle else self._early_error
+        if error is not None and error != SessionTakenOver.code:
+            unreachable = error == VehicleUnreachable.code
+            connection.status = (
+                ConnectionStatus.UNAVAILABLE if unreachable else ConnectionStatus.ERROR
+            )
+            connection.error_code = error
+            connection.message = _ERROR_MESSAGES.get(error, ProviderError.message)
+        elif captured_at is None:
+            connection.status = ConnectionStatus.SYNCING
+        elif self._clock() - captured_at > timedelta(hours=self._settings.stale_after_hours):
+            connection.status = ConnectionStatus.STALE
+        return connection
+
+    def view(self, vehicle: Vehicle, *, confirmed: Mapping[str, datetime]) -> VehicleView:
+        return VehicleView(
+            name=vehicle.name,
+            model_year=vehicle.model_year,
+            series=vehicle.series,
+            color=vehicle.color,
+            vin_suffix=vehicle.vin_suffix,
+            values=current_values(vehicle, self._clock()),
+            doors_observed_at=observed_at(vehicle, *_DOOR_FIELDS),
+            locked_observed_at=observed_at(vehicle, "locked"),
+            commands=[
+                CommandView(
+                    type=command["type"],
+                    evidence=command["evidence"],
+                    confirmed_at=confirmed.get(command["type"]),
+                )
+                for command in vehicle.commands
+            ],
+        )
+
+    async def shutdown(self) -> None:
+        if self._refresh_task is not None:
+            self._refresh_task.cancel()
+            await asyncio.gather(self._refresh_task, return_exceptions=True)
+        if self.provider is not None:
+            await self.provider.close()
+
+
+class SyncScheduler:
+    """Boucle de fond de la synchronisation."""
+
+    def __init__(self, service: VehicleService) -> None:
+        self._service = service
+        self._task: asyncio.Task[None] | None = None
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+
+    async def _run(self) -> None:
+        while True:
+            delay = timedelta(minutes=5)
+            try:
+                delay = await self._service.tick()
+            except Exception:
+                logger.exception("scheduler_tick_failed")
+            await asyncio.sleep(delay.total_seconds())

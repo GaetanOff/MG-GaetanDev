@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from mgc.core.config import AppMode, Settings, get_settings
+from mgc.core.crypto import SecretBox, SecretDecryptionError, generate_master_key
+from mgc.core.errors import TooManyRequests
+from mgc.core.logging import JsonFormatter, configure_logging
+from mgc.core.ratelimit import SlidingWindowLimiter
+from mgc.notifications.service import is_allowed_push_endpoint
+from mgc.services import Services, StartupError
+from mgc.vehicle.alerts import evaluate
+from tests.conftest import WRITE_HEADERS, running_app
+
+
+def box() -> SecretBox:
+    return SecretBox(base64.urlsafe_b64decode(generate_master_key()))
+
+
+def test_secret_round_trip_is_never_deterministic() -> None:
+    secrets = box()
+    first = secrets.encrypt("motdepasse", context="a")
+    assert first != secrets.encrypt("motdepasse", context="a")
+    assert "motdepasse" not in first
+    assert secrets.decrypt(first, context="a") == "motdepasse"
+
+
+def test_secret_is_bound_to_key_and_usage() -> None:
+    secrets = box()
+    token = secrets.encrypt("motdepasse", context="saic.password")
+    with pytest.raises(SecretDecryptionError):
+        secrets.decrypt(token, context="saic.username")
+    with pytest.raises(SecretDecryptionError):
+        box().decrypt(token, context="saic.password")
+
+
+def test_live_mode_requires_a_key_and_https() -> None:
+    with pytest.raises(ValidationError, match="MASTER_KEY"):
+        Settings(_env_file=None, app_mode=AppMode.LIVE)
+    with pytest.raises(ValidationError, match="https"):
+        Settings(
+            _env_file=None,
+            app_mode=AppMode.LIVE,
+            master_key=generate_master_key(),  # type: ignore[arg-type]
+            public_origin="http://mg.example.fr",
+        )
+
+
+def test_master_key_survives_a_lost_padding() -> None:
+    key = generate_master_key()
+    assert key.endswith("=")
+    stripped = Settings(_env_file=None, master_key=key.rstrip("="))  # type: ignore[arg-type]
+    assert stripped.master_key_bytes == base64.urlsafe_b64decode(key)
+
+
+def test_configuration_errors_do_not_leak_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MASTER_KEY", "cle-trop-courte-mais-secrete")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://mgc:secret-de-base@db/x")
+    get_settings.cache_clear()
+    with pytest.raises(SystemExit) as caught:
+        get_settings()
+    get_settings.cache_clear()
+    message = str(caught.value)
+    assert "MASTER_KEY" in message
+    assert "secret" not in message.replace("secrète", "")
+
+
+def test_rate_limiter_releases_after_the_window() -> None:
+    now = 0.0
+    limiter = SlidingWindowLimiter(2, 60, clock=lambda: now)
+    limiter.check("a")
+    limiter.check("a")
+    limiter.check("b")
+    with pytest.raises(TooManyRequests):
+        limiter.check("a")
+    now = 61.0
+    limiter.check("a")
+
+
+def format_log(message: str, **extra: object) -> str:
+    record = logging.LogRecord("test", logging.INFO, "", 0, message, (), None)
+    vars(record).update(extra)
+    return JsonFormatter().format(record)
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "LSJWTESTMG3000001",
+        "conducteur@example.com",
+        "eyJhbGciOi.eyJzdWIiOi.abcdef123",
+        '"access_token": "jeton-secret-1"',
+        "password=MotDePasse2026",
+        "blade-auth: jeton-secret-2",
+    ],
+)
+def test_logs_hide_secrets(secret: str) -> None:
+    value = secret.split(":")[-1].split("=")[-1].strip(' "')
+    assert value not in format_log(f"échec avec {secret} fin")
+
+
+def test_logs_hide_sensitive_fields() -> None:
+    entry = json.loads(format_log("x", password="abc", latitude=44.8, status=200))
+    assert entry["password"] == entry["latitude"] == "[masqué]"
+    assert entry["status"] == 200
+
+
+def test_saic_client_never_logs() -> None:
+    configure_logging("DEBUG")
+    logger = logging.getLogger("saic_ismart_client_ng.api.base")
+    assert not logger.isEnabledFor(logging.CRITICAL)
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "allowed"),
+    [
+        ("https://web.push.apple.com/abc", True),
+        ("https://fcm.googleapis.com/fcm/send/abc", True),
+        ("https://wns2-par02p.notify.windows.com/w/?token=a", True),
+        ("http://web.push.apple.com/abc", False),
+        ("https://web.push.apple.com.evil.test/abc", False),
+        ("https://evil.test/web.push.apple.com", False),
+        ("https://169.254.169.254/latest", False),
+        ("https://web.push.apple.com:8443/abc", False),
+        ("https://user@web.push.apple.com/abc", False),
+        ("https://[invalide", False),
+    ],
+)
+def test_push_endpoints(endpoint: str, allowed: bool) -> None:
+    assert is_allowed_push_endpoint(endpoint) is allowed
+
+
+def test_demo_never_loads_the_saic_client() -> None:
+    code = (
+        "import sys\n"
+        "from mgc.core.config import Settings\n"
+        "from mgc.main import create_app\n"
+        "import mgc.providers.demo.provider, mgc.providers.demo.seed\n"
+        "create_app(Settings(_env_file=None))\n"
+        "assert not [m for m in sys.modules if m.startswith('saic_ismart')]\n"
+        "assert 'mgc.providers.saic.provider' not in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+async def test_database_belongs_to_one_mode(
+    demo_settings: Settings, live_settings: Settings
+) -> None:
+    services = Services(demo_settings)
+    await services.start()
+    await services.stop()
+    crossed = live_settings.model_copy(update={"database_url": demo_settings.database_url})
+    intruder = Services(crossed)
+    with pytest.raises(StartupError, match="appartient au mode demo"):
+        await intruder.start()
+    await intruder.stop()
+
+
+async def test_second_instance_is_refused(
+    demo_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mgc.services._INSTANCE_LOCK_WAIT_SECONDS", 1)
+    first, second = Services(demo_settings), Services(demo_settings)
+    await first.start()
+    with pytest.raises(StartupError, match="autre instance"):
+        await second.start()
+    await second.stop()
+    await first.stop()
+
+
+def test_alerts_do_not_repeat() -> None:
+    raised, active = evaluate({"fuel_pct": 9}, [])
+    assert [title for title, _ in raised] == ["Carburant bas"]
+    assert evaluate({"fuel_pct": 8}, active) == ([], active)
+    assert evaluate({"fuel_pct": 12}, active) == ([], active)
+    assert evaluate({"fuel_pct": 90}, active) == ([], [])
+    assert evaluate({}, active) == ([], active)
+
+
+async def test_interface_and_headers(demo_settings: Settings, tmp_path: Path) -> None:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "icons").mkdir()
+    (tmp_path / "index.html").write_text("<title>MG Companion</title>")
+    (tmp_path / "sw.js").write_text("// worker")
+    (tmp_path / "assets" / "app-1a2b.js").write_text("export {}")
+    settings = demo_settings.model_copy(update={"static_dir": tmp_path})
+    async with running_app(settings) as client:
+        page = await client.get("/commandes")
+        assert "MG Companion" in page.text
+        assert page.headers["cache-control"] == "no-cache"
+        policy = page.headers["content-security-policy"]
+        assert "script-src 'self';" in policy
+        assert "connect-src 'self' https://tiles.openfreemap.org" in policy
+        assert (await client.get("/sw.js")).text == "// worker"
+
+        asset = await client.get("/assets/app-1a2b.js")
+        assert "immutable" in asset.headers["cache-control"]
+        assert asset.headers["content-type"].startswith("text/javascript")
+        assert (await client.get("/sw.js")).headers["content-type"].startswith("text/javascript")
+        missing = await client.get("/assets/disparu.js")
+        assert missing.status_code == 404
+        assert "immutable" not in missing.headers["cache-control"]
+
+        assert (await client.get("/api/inconnu")).status_code == 404
+        assert (await client.get("/api/health")).headers["cache-control"] == "no-store"
+        for path in ("/../pyproject.toml", "/%2e%2e/pyproject.toml", "/assets/%2e%2e/%2e%2e/x"):
+            assert "[project]" not in (await client.get(path)).text
+
+        huge = await client.post("/api/auth/login", content=b"x" * 70_000, headers=WRITE_HEADERS)
+        assert huge.status_code == 413

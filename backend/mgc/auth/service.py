@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import secrets
+from datetime import datetime, timedelta
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from mgc.auth.models import User, UserSession
+from mgc.core.config import Settings
+from mgc.core.crypto import sha256_hex
+from mgc.core.errors import AppError
+
+MIN_PASSWORD_LENGTH = 12
+_TOUCH_INTERVAL = timedelta(minutes=10)
+
+_hasher = PasswordHasher()
+# Vérifié quand le compte n'existe pas, pour que la réponse prenne le même temps.
+_DUMMY_HASH = _hasher.hash(secrets.token_hex(16))
+
+
+class WrongCredentials(AppError):
+    status_code = 401
+    code = "wrong_credentials"
+    message = "Adresse ou mot de passe incorrect."
+
+
+class WeakPassword(AppError):
+    status_code = 422
+    code = "weak_password"
+    message = f"Le mot de passe doit faire au moins {MIN_PASSWORD_LENGTH} caractères."
+
+
+def normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def hash_password(password: str) -> str:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise WeakPassword
+    return _hasher.hash(password)
+
+
+def verify_password(password_hash: str | None, password: str) -> bool:
+    try:
+        _hasher.verify(password_hash or _DUMMY_HASH, password)
+    except (VerificationError, InvalidHashError):
+        return False
+    return password_hash is not None
+
+
+async def authenticate(db: AsyncSession, email: str, password: str) -> User:
+    user = await db.scalar(select(User).where(User.email == normalize_email(email)))
+    if not verify_password(user.password_hash if user else None, password) or user is None:
+        raise WrongCredentials
+    if user.password_hash and _hasher.check_needs_rehash(user.password_hash):
+        user.password_hash = _hasher.hash(password)
+    return user
+
+
+async def has_user(db: AsyncSession) -> bool:
+    return bool(await db.scalar(select(func.count()).select_from(User)))
+
+
+async def open_session(db: AsyncSession, user: User, settings: Settings, now: datetime) -> str:
+    """Crée une session et renvoie son jeton. Seule son empreinte est stockée."""
+    await db.execute(delete(UserSession).where(UserSession.expires_at <= now))
+    token = secrets.token_urlsafe(32)
+    db.add(
+        UserSession(
+            user_id=user.id,
+            token_hash=sha256_hex(token),
+            created_at=now,
+            last_seen_at=now,
+            expires_at=now + timedelta(days=settings.session_idle_days),
+        )
+    )
+    await db.commit()
+    return token
+
+
+async def resolve_session(
+    db: AsyncSession, token: str, settings: Settings, now: datetime
+) -> tuple[User, UserSession] | None:
+    row = (
+        await db.execute(
+            select(User, UserSession)
+            .join(UserSession, UserSession.user_id == User.id)
+            .where(UserSession.token_hash == sha256_hex(token))
+        )
+    ).first()
+    if row is None:
+        return None
+    user, session = row
+    if session.expires_at <= now:
+        return None
+    if now - session.last_seen_at > _TOUCH_INTERVAL:
+        limit = session.created_at + timedelta(days=settings.session_max_days)
+        session.last_seen_at = now
+        session.expires_at = min(now + timedelta(days=settings.session_idle_days), limit)
+        await db.commit()
+    return user, session
+
+
+async def close_session(db: AsyncSession, token: str) -> None:
+    await db.execute(delete(UserSession).where(UserSession.token_hash == sha256_hex(token)))
+    await db.commit()
+
+
+async def change_password(
+    db: AsyncSession, user: User, session: UserSession, current: str, new: str
+) -> None:
+    """Change le mot de passe et ferme toutes les autres sessions."""
+    if not verify_password(user.password_hash, current):
+        raise WrongCredentials("Le mot de passe actuel est incorrect.")
+    user.password_hash = hash_password(new)
+    await db.execute(
+        delete(UserSession).where(UserSession.user_id == user.id, UserSession.id != session.id)
+    )
+    await db.commit()

@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest'
+import { niceTicks } from '@/components/charts'
+import { connectionNotice } from '@/components/connection-status'
+import { describeOpenings } from '@/components/vehicle/body-map'
+import type { Command, CommandStatus, Connection } from '@/lib/api'
+import { commandOutcome, statusTone } from '@/lib/commands'
+import { formatAgo, formatDay, formatKm, formatMoment } from '@/lib/format'
+
+const now = new Date('2026-12-16T18:00:00')
+
+describe('dates', () => {
+  it('compte en jours de calendrier, pas en tranches de 24 h', () => {
+    expect(formatDay('2026-12-15T23:50:00', now)).toBe('Hier')
+    expect(formatDay('2026-12-16T00:05:00', now)).toBe("Aujourd'hui")
+    expect(formatMoment('2026-12-12T08:05:00', now)).toBe('le 12 décembre à 08:05')
+  })
+
+  it('arrondit l’ancienneté vers le bas', () => {
+    expect(formatAgo('2026-12-16T17:59:40', now.getTime())).toBe("à l'instant")
+    expect(formatAgo('2026-12-16T16:01:00', now.getTime())).toBe('il y a 1 h')
+    expect(formatAgo('2026-12-13T18:00:00', now.getTime())).toBe('il y a 3 jours')
+  })
+
+  it('garde le dixième pour les petites distances', () => {
+    expect(formatKm(12.4)).toBe('12,4')
+    expect(formatKm(13054.4).replace(/\s/g, ' ')).toBe('13 054')
+  })
+})
+
+describe('ouvertures', () => {
+  const closed = {
+    door_driver: false,
+    door_passenger: false,
+    door_rear_left: false,
+    door_rear_right: false,
+    boot: false,
+  }
+
+  it('n’affirme rien sans donnée', () => {
+    expect(describeOpenings({})).toEqual({ text: 'État des portes inconnu', open: false })
+  })
+
+  it('ne dit pas « portes fermées » si la voiture n’a transmis que le coffre', () => {
+    expect(describeOpenings({ boot: false }).text).toBe('Rien de signalé ouvert')
+  })
+
+  it('accorde la phrase', () => {
+    expect(describeOpenings(closed).text).toBe('Portes et coffre fermés')
+    expect(describeOpenings({ ...closed, boot: true }).text).toBe('Coffre ouvert')
+    expect(describeOpenings({ ...closed, door_driver: true }).text).toBe('Porte conducteur ouverte')
+    expect(describeOpenings({ ...closed, door_driver: true, door_passenger: true }).text).toBe(
+      'Porte conducteur et porte passager ouvertes',
+    )
+    expect(describeOpenings({ ...closed, door_driver: true, boot: true }).text).toBe(
+      'Porte conducteur et coffre ouverts',
+    )
+  })
+})
+
+describe('commandes', () => {
+  const command = (status: CommandStatus, detail: string | null = null): Command => ({
+    id: '1',
+    type: 'lock',
+    params: {},
+    status,
+    error_code: null,
+    detail,
+    created_at: '',
+    sent_at: null,
+    accepted_at: null,
+    finished_at: null,
+  })
+
+  it('n’annonce la voiture verrouillée qu’une fois confirmée', () => {
+    for (const status of ['queued', 'sent', 'processing', 'received', 'unconfirmed', 'failed'] as const) {
+      expect(commandOutcome(command(status))).not.toContain('est verrouillée')
+      expect(statusTone(status)).not.toBe('ok')
+    }
+    expect(commandOutcome(command('confirmed'))).toBe('La voiture est verrouillée.')
+  })
+})
+
+describe('graduations', () => {
+  it('tombent sur des valeurs rondes qui encadrent les données', () => {
+    expect(niceTicks([205, 12], true)).toEqual([0, 100, 200, 300])
+    expect(niceTicks([11960, 13054], false)).toEqual([11500, 12000, 12500, 13000, 13500])
+  })
+
+  it('supportent une série plate ou vide', () => {
+    expect(niceTicks([], true)).toEqual([0, 1])
+    const flat = niceTicks([13054], false)
+    expect(flat.length).toBeGreaterThan(1)
+    expect(flat[0]).toBeLessThanOrEqual(13054)
+    expect(flat.at(-1)).toBeGreaterThanOrEqual(13054)
+  })
+})
+
+describe('état de la connexion', () => {
+  const connection = (status: Connection['status']): Connection => ({
+    status,
+    error_code: null,
+    message: null,
+    captured_at: null,
+    last_sync_at: null,
+    paused_until: null,
+    refresh_available_at: null,
+  })
+
+  it('reste discret quand tout va bien', () => {
+    expect(connectionNotice(connection('online'))).toBeNull()
+    expect(connectionNotice(connection('syncing'))).toBeNull()
+    expect(connectionNotice(connection('error'))).toBe('La synchronisation a échoué.')
+  })
+})

@@ -1,0 +1,24 @@
+.env
+.env.*
+!.env.example
+backups/
+
+# Python
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node
+node_modules/
+dist/
+test-results/
+playwright-report/
+*.tsbuildinfo
+
+# Rendu MG d'origine. Il appartient à MG Motor : usage privé, à ne pas publier.
+frontend/design/
+
+.DS_Store
+.claude/

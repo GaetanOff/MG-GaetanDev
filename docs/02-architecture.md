@@ -1,0 +1,115 @@
+# Architecture
+
+```
+ iPhone / navigateur          Votre serveur
+┌────────────────────┐        ┌─────────────────────────────────────────────────┐
+│ PWA React          │ HTTPS  │ votre reverse proxy                             │
+│ service worker     │───────▶│      │ HTTP                                     │
+└────────────────────┘        │      ▼                                          │
+                              │ app : FastAPI, un seul processus                │
+                              │   interface · auth · commandes · synchronisation│
+                              │      │                    │                     │
+                              │      ▼                    ▼                     │
+                              │ VehicleProvider      db : PostgreSQL            │
+                              │   ├─ Demo            mgc_demo ou mgc_live       │
+                              │   └─ SAIC ─────────────────────────────────────────▶ passerelle MG
+                              └─────────────────────────────────────────────────┘
+```
+
+Le navigateur ne parle jamais à MG. Il ne connaît que l'API de votre serveur.
+
+## Découpage du backend
+
+| Module | Rôle |
+|---|---|
+| `mgc/core` | Configuration, base, chiffrement, erreurs, journaux, limitation de débit, service de l'interface |
+| `mgc/auth` | Utilisateur, sessions, protection CSRF |
+| `mgc/vehicle` | Modèle métier du véhicule, synchronisation, état consolidé |
+| `mgc/providers` | Contrat `VehicleProvider`, `DemoVehicleProvider`, `SaicVehicleProvider` |
+| `mgc/commands` | Cycle de vie et vérification des commandes |
+| `mgc/history` | Détection des trajets et des pleins, statistiques, journal |
+| `mgc/notifications` | Événements, préférences, Web Push |
+| `mgc/settings` | Compte MG chiffré, préférences |
+
+Les services dépendent du contrat `VehicleProvider`, jamais d'un fournisseur précis.
+
+## Décisions
+
+### Un seul processus pour l'API
+
+MG n'accepte qu'une session par compte. Le client SAIC vit donc dans un unique processus, et un verrou
+`asyncio` sérialise ses appels. Un verrou consultatif PostgreSQL empêche une seconde instance de démarrer
+sur la même base. Pour un utilisateur, un processus suffit largement.
+
+### Un conteneur, sans serveur web intégré
+
+L'application sert elle-même l'interface compilée et pose les en-têtes de sécurité. Le TLS revient au
+reverse proxy du serveur. Pour un utilisateur, un Nginx ou un Caddy de plus n'apporterait rien.
+
+### Interrogation plutôt que WebSocket
+
+L'API MG ne pousse rien. Le client interroge l'API toutes les 60 s, et chaque seconde pendant une
+commande ou une synchronisation. Un WebSocket n'apporterait pas de données plus fraîches, et iOS le coupe dès que
+la PWA passe en arrière-plan.
+
+### Isolation du mode DEMO
+
+- `APP_MODE` est lu au démarrage et ne change pas ensuite.
+- En DEMO, le module SAIC n'est pas importé et ses routes n'existent pas.
+- Chaque mode a sa base (`mgc_demo`, `mgc_live`). La base mémorise son mode, et l'application refuse de
+  démarrer sur celle de l'autre.
+- L'interface affiche en permanence que les données sont fictives.
+
+### Cycle de vie d'une commande
+
+```
+queued ─▶ sent ─▶ processing ─┬─▶ confirmed    l'état relu correspond à la demande
+                              ├─▶ received     la voiture a répondu, effet non mesurable (appel lumineux)
+                              ├─▶ unconfirmed  délai dépassé, ou état inchangé
+                              └─▶ failed       refus explicite
+```
+
+- Aucune commande n'est rejouée après un délai dépassé, car elle a pu être exécutée.
+- Un jeton expiré est le seul cas de renvoi : le serveur a refusé la requête avant de la transmettre.
+- Une clé d'idempotence évite les doubles envois quand le réseau mobile coupe.
+- Au redémarrage, une commande restée en cours devient `unconfirmed`.
+
+### État consolidé
+
+La lecture du cache est partielle : elle ne contient pas les portes. Chaque champ garde donc sa propre
+date d'observation, et une lecture partielle n'efface jamais une valeur connue. L'interface date les
+portes séparément.
+
+### Trajets et consommation
+
+L'API ne fournit ni trajets ni consommation. Tout est **dérivé** de relevés réels :
+
+- un trajet est une hausse du kilométrage entre deux relevés ; ses horaires sont approximatifs, et l'écart
+  possible est enregistré ;
+- un plein est une hausse de la jauge d'au moins 5 points ;
+- la consommation vient de la baisse de la jauge, au pas de 1 % (0,36 L pour 36 L). L'incertitude est
+  calculée et affichée. Sous 3 points d'écart, aucune valeur n'est donnée.
+
+L'historique commence à la première synchronisation. Rien n'est reconstitué avant.
+
+## Sécurité
+
+| Risque | Mesure |
+|---|---|
+| Vol des identifiants MG | AES-256-GCM, clé hors de la base, jamais renvoyés au navigateur |
+| Vol de session | Jeton aléatoire de 256 bits, seul son SHA-256 est stocké, cookie `__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict` |
+| CSRF | `SameSite=Strict`, contrôle de `Origin` et en-tête dédié obligatoire |
+| Force brute | Argon2id, limitation par IP et par compte |
+| Commande non voulue | Session obligatoire, confirmation exigée aussi côté serveur, limitation de débit |
+| Fuite dans les journaux | Journaux du client SAIC coupés, filtre de masquage global |
+| Injection de script | CSP stricte, aucun script tiers |
+| Requêtes vers des hôtes arbitraires | Abonnements push limités aux services d'Apple, Google, Mozilla et Microsoft |
+
+Les jetons MG restent en mémoire. Un redémarrage entraîne une reconnexion.
+
+## Risques acceptés
+
+- L'API n'est pas officielle et peut changer du jour au lendemain.
+- La carte charge ses fonds chez OpenFreeMap, qui voit donc la zone affichée. `MAP_STYLE_URL` permet
+  d'utiliser votre propre serveur de tuiles.
+- Perdre `MASTER_KEY` oblige à ressaisir les identifiants MG.

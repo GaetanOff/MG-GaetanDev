@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import base64
+import binascii
+from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+from typing import Self
+from zoneinfo import ZoneInfo
+
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class AppMode(StrEnum):
+    DEMO = "demo"
+    LIVE = "live"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+        env_ignore_empty=True,
+        # Sans cela, une erreur de configuration recopie des secrets dans les journaux.
+        hide_input_in_errors=True,
+    )
+
+    app_mode: AppMode = AppMode.DEMO
+    database_url: str = "postgresql+asyncpg://mgc:mgc@localhost:5432/mgc_demo"
+    public_origin: str = "http://localhost:8080"
+    master_key: SecretStr | None = None
+    timezone: str = "Europe/Paris"
+    log_level: str = "INFO"
+
+    session_idle_days: int = Field(default=30, ge=1, le=90)
+    session_max_days: int = Field(default=90, ge=1, le=365)
+
+    # Rythme de synchronisation. Les valeurs basses usent la batterie 12 V : voir docs/01.
+    saic_poll_minutes: int = Field(default=15, ge=5, le=1440)
+    saic_wake_hours: int = Field(default=24, ge=0, le=720)
+    saic_refresh_cooldown_seconds: int = Field(default=120, ge=30)
+    saic_takeover_pause_seconds: int = Field(default=900, ge=60)
+    saic_min_wake_voltage: float = 12.2
+    saic_base_uri: str | None = None
+
+    tank_capacity_l: float = Field(default=36.0, gt=0)
+    unlocked_alert_minutes: int = Field(default=15, ge=5)
+    stale_after_hours: int = Field(default=48, ge=1)
+
+    map_style_url: str = "https://tiles.openfreemap.org/styles/dark"
+    # Interface compilée. Absente en développement, où Vite la sert.
+    static_dir: Path | None = None
+
+    vapid_public_key: str | None = None
+    vapid_private_key: SecretStr | None = None
+    vapid_subject: str | None = None
+
+    @field_validator("public_origin")
+    @classmethod
+    def _strip_origin(cls, value: str) -> str:
+        return value.rstrip("/")
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        ZoneInfo(value)
+        return value
+
+    @model_validator(mode="after")
+    def _check_live_requirements(self) -> Self:
+        if self.app_mode is AppMode.LIVE:
+            if self.master_key is None:
+                raise ValueError("MASTER_KEY est obligatoire en mode live (mgc gen-keys)")
+            if not self.cookie_secure and not self.is_local:
+                raise ValueError("PUBLIC_ORIGIN doit être en https en mode live")
+        if self.master_key is not None:
+            _ = self.master_key_bytes
+        return self
+
+    @property
+    def master_key_bytes(self) -> bytes:
+        if self.master_key is None:
+            raise ValueError("MASTER_KEY absente")
+        try:
+            # Le « = » final se perd facilement au copier-coller : il est rétabli.
+            encoded = self.master_key.get_secret_value().rstrip("=")
+            raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("MASTER_KEY n'est pas en base64") from exc
+        if len(raw) != 32:
+            raise ValueError("MASTER_KEY doit faire 32 octets")
+        return raw
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.public_origin.startswith("https://")
+
+    @property
+    def is_local(self) -> bool:
+        return self.public_origin.startswith(("http://localhost", "http://127.0.0.1"))
+
+    @property
+    def is_demo(self) -> bool:
+        return self.app_mode is AppMode.DEMO
+
+    @property
+    def push_enabled(self) -> bool:
+        return bool(self.vapid_public_key and self.vapid_private_key and self.vapid_subject)
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Configuration du processus. Une erreur l'arrête avec un message lisible."""
+    try:
+        return Settings()
+    except ValidationError as exc:
+        reasons = [
+            " ".join([*(str(part).upper() for part in error["loc"]), error["msg"]])
+            for error in exc.errors(include_input=False, include_context=False)
+        ]
+        raise SystemExit("Configuration invalide : " + " ; ".join(reasons)) from None

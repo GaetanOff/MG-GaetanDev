@@ -1,0 +1,302 @@
+"""Passerelle MG simulée.
+
+Applique le protocole décrit par les clients communautaires : corps AES, signature HMAC, réponses
+différées par `event-id`, session unique. Elle prouve que notre code parle ce protocole, pas que
+les serveurs de MG se comportent ainsi.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import socket
+import threading
+import time
+from typing import Any
+from urllib.parse import parse_qs
+
+import uvicorn
+from fastapi import FastAPI, Request, Response
+from saic_ismart_client_ng.crypto_utils import sha1_hex_digest, sha256_hex_digest
+from saic_ismart_client_ng.net.crypto import (
+    decrypt_request,
+    encrypt_response,
+    get_app_verification_string,
+)
+
+TENANT = "459771"
+VIN = "LSJWTESTMG3000001"
+USERNAME = "conducteur@example.com"
+PASSWORD = "MotDePasse2026"
+
+# Relevé public d'une MG3 Hybrid+ (docs/01), position et VIN remplacés.
+MG3_STATUS: dict[str, Any] = {
+    "batteryVoltage": 124,
+    "bonnetStatus": 0,
+    "bootStatus": 0,
+    "canBusActive": 1,
+    "clstrDspdFuelLvlSgmt": 7,
+    "currentJourneyId": 243,
+    "currentJourneyDistance": 170,
+    "driverDoor": 0,
+    "driverWindow": 0,
+    "engineStatus": 0,
+    "extendedData1": 77,
+    "exteriorTemperature": -128,
+    "frontLeftSeatHeatLevel": 0,
+    "frontLeftTyrePressure": 70,
+    "frontRightSeatHeatLevel": 0,
+    "frontRightTyrePressure": 60,
+    "fuelLevelPrc": 76,
+    "fuelRange": 6430,
+    "handBrake": 1,
+    "interiorTemperature": 26,
+    "lockStatus": 1,
+    "mileage": 21670,
+    "passengerDoor": 0,
+    "passengerWindow": 0,
+    "rearLeftDoor": 0,
+    "rearLeftTyrePressure": 69,
+    "rearLeftWindow": 0,
+    "rearRightDoor": 0,
+    "rearRightTyrePressure": 71,
+    "rearRightWindow": 0,
+    "remoteClimateStatus": 0,
+    "rmtHtdRrWndSt": 0,
+    "sunroofStatus": 1,
+    "vehicleAlarmStatus": 2,
+}
+
+MG3_CONFIG = {
+    "S35": "0",
+    "T11": "1",
+    "BONNUT": "0",
+    "DOOR": "1111",
+    "BOOT": "1",
+    "HeatedSeat": "2",
+    "EXTEMP": "0",
+    "INTEMP": "1",
+    "WINDOW": "1000",
+    "EV": "0",
+}
+
+_CACHED_FIELDS = {
+    "fuelLevelPrc",
+    "fuelRange",
+    "mileage",
+    "lockStatus",
+    "engineStatus",
+    "bootStatus",
+    "driverWindow",
+    "remoteClimateStatus",
+    "extendedData1",
+    "frontLeftTyrePressure",
+}
+
+
+class FakeGateway:
+    def __init__(self) -> None:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port: int = probe.getsockname()[1]
+        self.base_uri = f"http://127.0.0.1:{self.port}/api.app/v1/"
+        self._server = uvicorn.Server(
+            uvicorn.Config(self._build(), port=self.port, log_level="critical", lifespan="off")
+        )
+        self._thread = threading.Thread(target=self._server.run, daemon=True)
+        self.reset()
+
+    def reset(self) -> None:
+        self.status = dict(MG3_STATUS)
+        self.position = {"latitude": 44841200, "longitude": -569500, "altitude": 12}
+        self.status_time = int(time.time())
+        self.token: str | None = None
+        self.token_lifetime = 3600
+        self.logins = 0
+        self.live_reads = 0
+        self.commands: list[dict[str, Any]] = []
+        self.refuse_code: int | None = None
+        self.refuse_message = "Request failed. Please check the vehicle status and try again.(255)"
+        self.vehicle_answers = True
+        self.ignore_commands = False
+        self.down = False
+        self._pending: dict[str, dict[str, Any]] = {}
+
+    def start(self) -> None:
+        self._thread.start()
+        while not self._server.started:
+            time.sleep(0.02)
+
+    def stop(self) -> None:
+        self._server.should_exit = True
+        self._thread.join(timeout=5)
+
+    def official_app_logs_in(self) -> None:
+        """L'application officielle ouvre une session : la nôtre est révoquée."""
+        self.token = "jeton-de-l-application-officielle"
+
+    # Serveur
+
+    def _build(self) -> FastAPI:
+        app = FastAPI()
+
+        @app.api_route("/api.app/v1/{path:path}", methods=["GET", "POST", "PUT"])
+        async def handle(path: str, request: Request) -> Response:
+            return await self._handle(path, request)
+
+        return app
+
+    async def _handle(self, path: str, request: Request) -> Response:
+        if self.down:
+            return Response("Bad Gateway", status_code=502)
+        body = (await request.body()).decode()
+        self._check_signature(request, body)
+        plain = decrypt_request(
+            original_request_url=str(request.url),
+            original_request_headers=request.headers,  # type: ignore[arg-type]
+            original_request_content=body,
+            base_uri=self.base_uri,
+        ).decode()
+        if path == "oauth/token":
+            return self._reply(request, self._login(plain))
+        if not self.token or request.headers.get("blade-auth") != self.token:
+            return self._reply(request, {"code": 401, "message": "token expired"})
+        match path:
+            case "vehicle/list":
+                return self._reply(request, {"code": 0, "data": {"vinList": [self._vehicle()]}})
+            case "vehicle/status/cache":
+                return self._reply(request, {"code": 0, "data": self._cached()})
+            case "vehicle/status":
+                return self._deferred(request, self._live)
+            case "vehicle/control":
+                return self._deferred(request, lambda: self._control(json.loads(plain)))
+        return self._reply(request, {"code": 2, "message": "unknown"})
+
+    def _check_signature(self, request: Request, body: str) -> None:
+        headers = request.headers
+        path = str(request.url).replace(self.base_uri, "/")
+        expected = get_app_verification_string(
+            request_path=path,
+            current_ts=headers["app-send-date"],
+            tenant_id=headers["tenant-id"],
+            content_type=headers["original-content-type"],
+            request_content=decrypt_request(
+                original_request_url=str(request.url),
+                original_request_headers=headers,  # type: ignore[arg-type]
+                original_request_content=body,
+                base_uri=self.base_uri,
+            ).decode(),
+            user_token=headers.get("blade-auth", ""),
+        )
+        assert headers["app-verification-string"] == expected
+        assert headers["tenant-id"] == TENANT
+        assert headers["region"] == "eu"
+        assert VIN not in path, "le VIN ne doit jamais circuler en clair"
+
+    def _login(self, plain: str) -> dict[str, Any]:
+        form = {key: values[0] for key, values in parse_qs(plain).items()}
+        if form.get("username") != USERNAME or form.get("password") != sha1_hex_digest(PASSWORD):
+            return {"code": 401, "message": "incorrect password"}
+        self.logins += 1
+        self.token = f"jeton-secret-{self.logins}"
+        return {
+            "code": 0,
+            "data": {"access_token": self.token, "expires_in": self.token_lifetime},
+        }
+
+    def _vehicle(self) -> dict[str, Any]:
+        return {
+            "vin": VIN,
+            "brandName": "MG",
+            "modelName": "MG3",
+            "modelYear": "2026",
+            "series": "ZP22 EU",
+            "colorName": "Dark Grey",
+            "vehicleModelConfiguration": [
+                {"itemCode": code, "itemName": code, "itemValue": value}
+                for code, value in MG3_CONFIG.items()
+            ],
+        }
+
+    def _cached(self) -> dict[str, Any]:
+        return {
+            "basicVehicleStatus": {k: v for k, v in self.status.items() if k in _CACHED_FIELDS},
+            "gpsPosition": {"wayPoint": {"position": self.position}},
+            "statusTime": self.status_time,
+            "onlineStatus": 1,
+        }
+
+    def _live(self) -> dict[str, Any]:
+        self.live_reads += 1
+        self.status_time = int(time.time())
+        return {
+            "basicVehicleStatus": self.status,
+            "extendedVehicleStatus": {"alertDataSum": [0, 0, 0, 0]},
+            "gpsPosition": self._gps(),
+            "statusTime": self.status_time,
+        }
+
+    def _gps(self) -> dict[str, Any]:
+        return {
+            "gpsStatus": 2,
+            "timeStamp": int(time.time()),
+            "wayPoint": {"position": self.position, "satellites": 9},
+        }
+
+    def _control(self, request: dict[str, Any]) -> dict[str, Any]:
+        assert request["vin"] == sha256_hex_digest(VIN)
+        params = {
+            p["paramId"]: base64.b64decode(p["paramValue"])[0] for p in request["rvcParams"] or []
+        }
+        self.commands.append({"type": request["rvcReqType"], "params": params})
+        if not self.ignore_commands:
+            match request["rvcReqType"]:
+                case "1":
+                    self.status["lockStatus"] = 1
+                case "2":
+                    self.status["lockStatus"] = 0
+                case "5":
+                    self.status["frontLeftSeatHeatLevel"] = params[17]
+                    self.status["frontRightSeatHeatLevel"] = params[18]
+                case "6":
+                    self.status["remoteClimateStatus"] = params[19]
+                case "32":
+                    self.status["rmtHtdRrWndSt"] = params[23]
+        return {
+            "basicVehicleStatus": dict(self.status),
+            "gpsPosition": self._gps(),
+            "failureType": 0,
+            "rvcReqSts": "AQ==",
+            "rvcReqType": request["rvcReqType"],
+        }
+
+    def _deferred(self, request: Request, produce: Any) -> Response:
+        """Première réponse sans données, puis résultat quand le client revient avec l'event-id."""
+        event_id = request.headers.get("event-id", "0")
+        if event_id == "0":
+            if self.refuse_code is not None:
+                return self._reply(
+                    request, {"code": self.refuse_code, "message": self.refuse_message}
+                )
+            event_id = str(1000 + len(self._pending))
+            self._pending[event_id] = produce()
+            return self._reply(request, {"code": 0, "message": "success"}, event_id=event_id)
+        if not self.vehicle_answers:
+            return self._reply(request, {"code": 4, "message": "try later"}, event_id=event_id)
+        return self._reply(request, {"code": 0, "data": self._pending[event_id]})
+
+    def _reply(
+        self, request: Request, payload: dict[str, Any], *, event_id: str | None = None
+    ) -> Response:
+        content, headers = encrypt_response(
+            original_request_url=str(request.url),
+            original_response_headers={"Content-Type": "application/json"},
+            original_response_content=json.dumps(payload),
+            response_timestamp_ms=int(time.time() * 1000),
+            base_uri=self.base_uri,
+            tenant_id=TENANT,
+            user_token=self.token or "",
+        )
+        if event_id is not None:
+            headers["event-id"] = event_id
+        return Response(content, headers=dict(headers))

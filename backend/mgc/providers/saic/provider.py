@@ -1,0 +1,213 @@
+"""Fournisseur réel, adossé à la passerelle européenne MG."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from datetime import datetime
+
+from saic_ismart_client_ng import SaicApi
+from saic_ismart_client_ng.api.vehicle import VehicleControlResp, VinInfo
+
+from mgc.core.db import utcnow
+from mgc.providers.base import (
+    CommandBusy,
+    CommandRejected,
+    CommandReply,
+    EmptyStatus,
+    ProgressCallback,
+    ProviderError,
+    SessionInfo,
+    VehicleProvider,
+)
+from mgc.providers.saic.mapper import (
+    MG3_SERIES,
+    SensorMap,
+    model_config,
+    to_identity,
+    to_status,
+)
+from mgc.providers.saic.session import SaicSession
+from mgc.vehicle.domain import (
+    ClimateMode,
+    CommandType,
+    ReadSource,
+    VehicleCommand,
+    VehicleIdentity,
+    VehicleStatus,
+)
+
+logger = logging.getLogger(__name__)
+
+# Index de température de la passerelle MQTT (2 = 16 °C, 14 = 28 °C). La MG3 MY25.5 ne règle pas
+# la température : seuls les extrêmes ont un effet constaté.
+_TEMPERATURE_COLD = 2
+_TEMPERATURE_HOT = 14
+_SEAT_ON_LEVEL = 1
+_FAN_SETTLE_SECONDS = 3.0
+
+
+class SaicVehicleProvider(VehicleProvider):
+    def __init__(
+        self,
+        session: SaicSession,
+        *,
+        fan_before_climate: Callable[[], bool] = lambda: True,
+        fan_settle_seconds: float = _FAN_SETTLE_SECONDS,
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._session = session
+        self._fan_before_climate = fan_before_climate
+        self._fan_settle_seconds = fan_settle_seconds
+        self._clock = clock
+        self._vin: str | None = None
+        self._sensors = SensorMap()
+
+    @property
+    def session(self) -> SessionInfo:
+        return self._session.info
+
+    async def identify(self) -> VehicleIdentity:
+        return await self._identify(user_initiated=False)
+
+    async def connect(self) -> VehicleIdentity:
+        """Comme `identify`, à la demande de l'utilisateur."""
+        return await self._identify(user_initiated=True)
+
+    async def read_cached(self) -> VehicleStatus:
+        vin = await self._require_vin(user_initiated=False)
+        reply = await self._session.call(
+            lambda api: api.get_vehicle_status_cached(vin), user_initiated=False
+        )
+        return to_status(
+            reply.basicVehicleStatus,
+            reply.gpsPosition,
+            reply.statusTime,
+            source=ReadSource.CACHE,
+            sensors=self._sensors,
+            now=self._clock(),
+        )
+
+    async def read_live(self, *, user_initiated: bool) -> VehicleStatus:
+        vin = await self._require_vin(user_initiated=user_initiated)
+        reply = await self._session.call(
+            lambda api: api.get_vehicle_status(vin), user_initiated=user_initiated
+        )
+        return to_status(
+            reply.basicVehicleStatus,
+            reply.gpsPosition,
+            reply.statusTime,
+            source=ReadSource.LIVE,
+            sensors=self._sensors,
+            now=self._clock(),
+        )
+
+    async def execute(self, command: VehicleCommand, on_accepted: ProgressCallback) -> CommandReply:
+        vin = await self._require_vin(user_initiated=True)
+        self._session.listener.on_control_accepted = on_accepted
+        try:
+            if self._needs_fan_first(command):
+                return await self._start_climate_after_fan(vin, command)
+            return self._reply(await self._send(vin, command))
+        finally:
+            self._session.listener.on_control_accepted = None
+
+    async def close(self) -> None:
+        await self._session.close()
+
+    def _needs_fan_first(self, command: VehicleCommand) -> bool:
+        return (
+            command.type is CommandType.CLIMATE_START
+            and command.params.mode in (ClimateMode.COOL, ClimateMode.HEAT)
+            and self._fan_before_climate()
+        )
+
+    async def _start_climate_after_fan(self, vin: str, command: VehicleCommand) -> CommandReply:
+        """Contournement MY25.5 : sans ventilation préalable, la clim s'allume sans souffler."""
+        await self._session.call(lambda api: api.start_ac_blowing(vin), user_initiated=True)
+        await asyncio.sleep(self._fan_settle_seconds)
+        try:
+            return self._reply(await self._send(vin, command))
+        except (CommandBusy, CommandRejected) as exc:
+            raise type(exc)(
+                "La ventilation tourne, mais la voiture a refusé le passage en chaud ou en froid."
+            ) from exc
+
+    async def _send(self, vin: str, command: VehicleCommand) -> VehicleControlResp:
+        return await self._session.call(
+            lambda api: _dispatch(api, vin, command), user_initiated=True
+        )
+
+    def _reply(self, response: VehicleControlResp) -> CommandReply:
+        """La réponse ne porte pas de date propre : elle vient d'être émise par la voiture."""
+        try:
+            status = to_status(
+                response.basicVehicleStatus,
+                response.gpsPosition,
+                int(self._clock().timestamp()),
+                source=ReadSource.LIVE,
+                sensors=self._sensors,
+                now=self._clock(),
+            )
+        except EmptyStatus:
+            return CommandReply()
+        return CommandReply(status=status)
+
+    async def _require_vin(self, *, user_initiated: bool) -> str:
+        if self._vin is None:
+            await self._identify(user_initiated=user_initiated)
+        if self._vin is None:
+            raise EmptyStatus("Aucun véhicule n'est associé à ce compte MG.")
+        return self._vin
+
+    async def _identify(self, *, user_initiated: bool) -> VehicleIdentity:
+        reply = await self._session.call(
+            lambda api: api.vehicle_list(), user_initiated=user_initiated
+        )
+        vehicle = _select_vehicle(reply.vinList)
+        identity = to_identity(vehicle)
+        self._vin = identity.vin
+        self._sensors = SensorMap.from_config(model_config(vehicle))
+        return identity
+
+
+def _select_vehicle(vehicles: list[VinInfo]) -> VinInfo:
+    """Choisit la MG3 si le compte porte plusieurs voitures, sinon la première."""
+    usable = [v for v in vehicles if v.vin]
+    if not usable:
+        raise ProviderError("Aucun véhicule n'est associé à ce compte MG.")
+    return next(
+        (v for v in usable if (v.series or "").strip().upper().startswith(MG3_SERIES)), usable[0]
+    )
+
+
+async def _dispatch(api: SaicApi, vin: str, command: VehicleCommand) -> VehicleControlResp:
+    params = command.params
+    match command.type:
+        case CommandType.LOCK:
+            return await api.lock_vehicle(vin)
+        case CommandType.UNLOCK:
+            return await api.unlock_vehicle(vin)
+        case CommandType.CLIMATE_START:
+            match params.mode or ClimateMode.COOL:
+                case ClimateMode.FAN:
+                    return await api.start_ac_blowing(vin)
+                case ClimateMode.DEFROST:
+                    return await api.start_front_defrost(vin)
+                case ClimateMode.COOL:
+                    return await api.start_ac(vin, temperature_idx=_TEMPERATURE_COLD)
+                case ClimateMode.HEAT:
+                    return await api.start_ac(vin, temperature_idx=_TEMPERATURE_HOT)
+        case CommandType.CLIMATE_STOP:
+            return await api.stop_ac(vin)
+        case CommandType.SEAT_HEAT:
+            return await api.control_heated_seats(
+                vin,
+                left_side_level=_SEAT_ON_LEVEL if params.left else 0,
+                right_side_level=_SEAT_ON_LEVEL if params.right else 0,
+            )
+        case CommandType.REAR_WINDOW_HEAT:
+            return await api.control_rear_window_heat(vin, enable=bool(params.on))
+        case CommandType.FIND_CAR:
+            return await api.control_find_my_car(vin, with_horn=bool(params.horn))

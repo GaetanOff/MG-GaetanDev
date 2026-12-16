@@ -1,0 +1,122 @@
+"""Notifications : journal, centre de notifications et Web Push."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import datetime
+from urllib.parse import urlsplit
+
+from pywebpush import WebPushException, webpush
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from mgc.core.config import Settings
+from mgc.core.db import SessionFactory
+from mgc.notifications.models import Event, EventType, PushSubscription
+from mgc.settings.preferences import load_preferences
+
+logger = logging.getLogger(__name__)
+
+_PUSH_HOSTS = (
+    "web.push.apple.com",
+    "fcm.googleapis.com",
+    "updates.push.services.mozilla.com",
+)
+_PUSH_SUFFIXES = (".push.apple.com", ".push.services.mozilla.com", ".notify.windows.com")
+_PUSH_TTL_SECONDS = 6 * 3600
+
+
+def is_allowed_push_endpoint(endpoint: str) -> bool:
+    """Empêche de faire appeler une adresse quelconque par le serveur."""
+    try:
+        parts = urlsplit(endpoint)
+        port = parts.port
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or port not in (None, 443) or parts.username:
+        return False
+    return host in _PUSH_HOSTS or host.endswith(_PUSH_SUFFIXES)
+
+
+class Notifier:
+    def __init__(self, sessions: SessionFactory, settings: Settings) -> None:
+        self._sessions = sessions
+        self._settings = settings
+        self._tasks: set[asyncio.Task[int]] = set()
+
+    async def notify(
+        self,
+        db: AsyncSession,
+        *,
+        vehicle_id: int,
+        type: EventType,
+        title: str,
+        body: str,
+        occurred_at: datetime,
+        url: str = "/",
+    ) -> None:
+        """Ajoute un événement au journal, et le notifie si les préférences l'autorisent."""
+        preferences = await load_preferences(db)
+        enabled = bool(getattr(preferences, f"notify_{type.value}", False))
+        db.add(
+            Event(
+                vehicle_id=vehicle_id,
+                type=type,
+                title=title,
+                body=body,
+                occurred_at=occurred_at,
+                notified=enabled,
+            )
+        )
+        await db.flush()
+        if enabled and self._settings.push_enabled:
+            task = asyncio.create_task(self.push(title=title, body=body, url=url, tag=type.value))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    async def push(self, *, title: str, body: str, url: str, tag: str) -> int:
+        """Envoie à tous les appareils abonnés. Renvoie le nombre d'envois acceptés."""
+        async with self._sessions() as db:
+            subscriptions = (await db.scalars(select(PushSubscription))).all()
+            payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag})
+            expired = []
+            accepted = 0
+            for subscription in subscriptions:
+                status = await asyncio.to_thread(self._send, subscription, payload)
+                if status in (404, 410):
+                    expired.append(subscription.id)
+                elif status is not None and status < 300:
+                    accepted += 1
+            if expired:
+                await db.execute(delete(PushSubscription).where(PushSubscription.id.in_(expired)))
+                await db.commit()
+        return accepted
+
+    def _send(self, subscription: PushSubscription, payload: str) -> int | None:
+        """Envoie une notification. Renvoie le statut du service push, ou None sans réponse."""
+        key = self._settings.vapid_private_key
+        if key is None:
+            return None
+        try:
+            response = webpush(
+                subscription_info={
+                    "endpoint": subscription.endpoint,
+                    "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth},
+                },
+                data=payload,
+                vapid_private_key=key.get_secret_value(),
+                vapid_claims={"sub": self._settings.vapid_subject or ""},
+                ttl=_PUSH_TTL_SECONDS,
+                timeout=10,
+            )
+            return int(response.status_code)
+        except WebPushException as exc:
+            status = exc.response.status_code if exc.response is not None else None
+            logger.warning("push_failed", extra={"status": status})
+            return status
+        except Exception:
+            logger.warning("push_failed", exc_info=True)
+            return None

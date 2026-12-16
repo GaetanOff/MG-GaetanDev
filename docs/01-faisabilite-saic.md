@@ -1,0 +1,163 @@
+# Étude de faisabilité : MG3 Hybrid+ et API SAIC / MG iSMART
+
+Étude menée le 16 décembre 2026 sur le code source de `saic_ismart` 2.0.1 (Dart), de
+`saic-python-client-ng` 0.16.2 (Python), de `saic-python-mqtt-gateway`, et sur des retours de
+propriétaires de MG3 Hybrid+.
+
+**Rien de ce document n'a été vérifié sur votre voiture.** Aucun appel n'a été fait vers les serveurs
+MG pendant le développement. La commande `mgc saic-probe` (voir la fin de ce document) sert à faire
+cette vérification, en lecture seule, avec votre compte.
+
+## Conclusion
+
+Le projet est faisable. Votre voiture fait partie des mieux documentées : `saic_ismart` a été écrit par
+un propriétaire de MG3 Hybrid européenne, et un second relevé complet de MG3 Hybrid+ est public.
+
+| Besoin | Verdict | Niveau de preuve |
+|---|---|---|
+| Carburant (%), autonomie, kilométrage | Oui | Deux relevés réels de MG3 Hybrid |
+| Verrouillage (état) | Oui | Deux relevés réels |
+| Portes, coffre | Oui | Config `DOOR=1111`, `BOOT=1` |
+| Capot | Non | Config `BONNUT=0` : pas de capteur |
+| Vitres | Conducteur seulement | Config `WINDOW=1000` (lecture des positions supposée) |
+| Température extérieure | Non | Config `EXTEMP=0`, valeur `-128` |
+| Température intérieure, pneus, batterie 12 V | Oui | Deux relevés réels |
+| Batterie hybride | Non établi | `extendedData1`, sens jamais confirmé |
+| Position GPS | Dernière position connue | Relevé réel, pas de temps réel |
+| Historique des trajets | Absent de l'API | À reconstruire depuis le kilométrage |
+| Consommation | Absente de l'API | À estimer depuis la jauge |
+| Verrouiller, déverrouiller | Oui | Propriétaires, dont un MY25.5 |
+| Ventilation, sièges chauffants | Oui | Propriétaire MY25.5 |
+| Chaud, froid à distance | Partiel sur MY25.5 | Voir « Climatisation » |
+| Lunette arrière, appel lumineux | Exposés par l'API | Aucun retour sur MG3 |
+
+## Accès à l'API
+
+Passerelle européenne : `https://gateway-mg-eu.soimt.com/api.app/v1/`.
+
+| Endpoint | Méthode | Usage dans MG Companion |
+|---|---|---|
+| `/oauth/token` | POST | Connexion |
+| `/vehicle/list` | GET | Identité et équipements |
+| `/vehicle/status/cache` | GET | Synchronisation régulière, **ne réveille pas la voiture** |
+| `/vehicle/status` | GET | Lecture directe, **réveille la voiture** |
+| `/vehicle/control` | POST | Commandes |
+
+Les endpoints de charge, de messages et d'alarmes existent aussi. Ils ne sont pas utilisés : la MG3
+n'est pas rechargeable.
+
+### Authentification et session
+
+- OAuth `password`, mot de passe haché en SHA-1 par le client, jeton envoyé dans l'en-tête `blade-auth`.
+- Corps chiffrés en AES-128-CBC, requêtes signées en HMAC-SHA-256, avec des clés dérivées de l'horodatage.
+- Il n'existe pas de renouvellement : à l'expiration (`expires_in`), il faut se reconnecter.
+- **Une seule session par compte.** Se connecter ici déconnecte l'application officielle, et inversement.
+- Le VIN n'est jamais envoyé en clair, seulement son empreinte SHA-256.
+- L'auteur d'une application tierce signale que l'app officielle ignore les symboles du mot de passe et
+  tout ce qui dépasse 16 caractères. En cas de refus, essayez un mot de passe de 16 lettres et chiffres.
+
+### Requêtes asynchrones
+
+Les lectures directes et les commandes passent par un `event-id` : le serveur répond d'abord « en
+cours », puis le client redemande jusqu'à la réponse de la voiture. Le client abandonne après 30 s.
+Passé ce délai, **on ne sait pas si la commande a été exécutée**. MG Companion relit alors l'état de la
+voiture au lieu d'annoncer un échec ou un succès.
+
+### Erreurs
+
+| Code | Sens | Traitement |
+|---|---|---|
+| 401, 403 | Session perdue | Pause de 15 min, sauf si vous agissez vous-même |
+| 3 | Autre commande en cours (climatisation active, par exemple) | Échec expliqué |
+| 4 | Voiture injoignable | « Véhicule indisponible » |
+| 6 | Service MG indisponible | Nouvel essai plus tard |
+| 8 | Commande refusée (non prise en charge, voiture non verrouillée, quota) | Échec avec le message de MG |
+
+### Fréquence et batterie 12 V
+
+MG ne publie aucune limite. La contrainte réelle est la batterie 12 V : une lecture directe réveille la
+voiture. Un propriétaire de MG3 Hybrid+ a reçu des alertes de batterie faible après des lectures
+répétées. La passerelle MQTT limite le réveil d'une voiture garée à **une fois par jour** et prévient
+qu'une valeur plus basse peut affecter la batterie.
+
+MG Companion suit cette règle : lecture du cache toutes les 15 min, réveil au plus une fois par jour,
+jamais si la batterie 12 V est sous 12,2 V, et délai minimal de 2 min entre deux actualisations manuelles.
+
+## Particularités de la MG3 Hybrid+
+
+La série renvoyée par l'API est `ZP22` (`ZP22 EU` en Europe). Les clients communautaires s'en servent
+pour reconnaître une voiture non rechargeable.
+
+### Valeurs brutes
+
+| Champ | Conversion | Remarque |
+|---|---|---|
+| `mileage`, `fuelRange`, `currentJourneyDistance` | ÷ 10 → km | |
+| `batteryVoltage` | ÷ 10 → V | |
+| Pneus | × 0,04 → bar, estimation de la passerelle | L'auteur Dart retient PSI × 2, soit × 0,0345 |
+| Latitude, longitude | ÷ 1 000 000 | |
+| Toute valeur à `-128` | Absente | Valeur sentinelle |
+| `sunroofStatus = 1` | Ignorée | La MG3 n'a pas de toit ouvrant |
+
+Pour les pneus, MG Companion retient **PSI × 2** : c'est la conversion contrôlée sur une MG3, et elle
+retombe sur la pression recommandée de 2,3 bar.
+
+### Batterie hybride
+
+`extendedData1` vaut 77, 69 et 65 sur trois relevés de MG3 Hybrid. Sur l'un d'eux la jauge de carburant
+était à 45 %, ce n'est donc pas le carburant. La passerelle MQTT l'interprète comme un niveau de
+batterie, mais personne ne l'a confirmé sur MG3. La valeur est donc **masquée par défaut**, activable
+dans les paramètres et présentée comme non vérifiée.
+
+### Climatisation sur MY25.5
+
+C'est le point à surveiller pour une voiture de 2026. Sur les MG3 en logiciel 25.5, deux propriétaires
+rapportent que « chaud » et « froid » sont acceptés, que le voyant s'allume, mais que la ventilation ne
+démarre pas. Contournement confirmé par les deux : lancer d'abord la **ventilation seule**, attendre la
+réponse de la voiture, puis demander le chaud ou le froid. La température n'est pas réglable, seuls le
+minimum et le maximum agissent.
+
+MG Companion applique cette séquence par défaut (désactivable) et ne propose pas de réglage de
+température. Le statut « confirmé » signifie que **la voiture déclare la climatisation active**. Il ne
+prouve pas qu'elle souffle.
+
+Tant que la climatisation tourne, les autres commandes sont refusées (code 3).
+
+Aucune source ne dit si le moteur thermique démarre. L'application avertit donc de ne pas lancer la
+climatisation dans un local fermé.
+
+## Choix d'intégration
+
+| Option | Pour | Contre |
+|---|---|---|
+| Réécrire le protocole en Python | Contrôle total | Refaire un travail déjà fait, à maintenir seul |
+| Microservice Dart avec `saic_ismart` | Testé sur MG3 | Second langage et second service, pas de lecture du cache |
+| **Client Python `saic-ismart-client-ng`** | Source dont `saic_ismart` est le portage, maintenu, licence MIT, lit le cache | Traite surtout des voitures électriques |
+
+Choix : **le client Python**. `saic_ismart` documente lui-même qu'il en est le portage. Le client Python
+est aujourd'hui plus avancé, et `/vehicle/status/cache`, absent de la version Dart, est ce qui permet de
+suivre la voiture sans la réveiller. Les connaissances propres à la MG3 viennent de la documentation de
+`saic_ismart` et sont isolées dans `backend/mgc/providers/saic/mapper.py`.
+
+## Vérifier sur votre voiture
+
+```powershell
+docker compose exec app mgc saic-probe
+```
+
+La commande se connecte, lit la liste des véhicules et l'état en cache, puis affiche les valeurs brutes
+sans VIN, position ni jeton. Elle n'envoie aucune commande. Avec `--live`, elle fait aussi une lecture
+directe, qui réveille la voiture.
+
+## Sources
+
+- [saic_ismart](https://github.com/tanguymossion/saic_ismart) et sa référence technique
+- [saic-python-client-ng](https://github.com/SAIC-iSmart-API/saic-python-client-ng)
+- [saic-python-mqtt-gateway](https://github.com/SAIC-iSmart-API/saic-python-mqtt-gateway), PR [262](https://github.com/SAIC-iSmart-API/saic-python-mqtt-gateway/pull/262) et [549](https://github.com/SAIC-iSmart-API/saic-python-mqtt-gateway/pull/549)
+- [Climatisation sur MG3 25.5, mgevs.com](https://mgevs.com/threads/mg3-hybrid-25-5-ac-heating-not-working-in-mg-ismart-app.27354/)
+- [iSMART sur MG3 Hybrid+, mgevs.com](https://mgevs.com/threads/mg-ismart-app-on-mg3-hybrid.19138/)
+- [Intégration MG/SAIC, Home Assistant](https://community.home-assistant.io/t/mg-saic-custom-integration/754590) (relevé complet d'une MG3 Hybrid+)
+- [App MG iSMART pour Homey](https://community.homey.app/t/app-pro-mg-ismart-battery-range-charging-and-climate-of-your-mg-in-homey/160703)
+
+Projet personnel, sans lien avec SAIC Motor ni MG. Une API non officielle peut changer ou fermer sans
+préavis.

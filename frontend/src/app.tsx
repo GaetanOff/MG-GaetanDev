@@ -1,0 +1,78 @@
+import { lazy, useMemo } from 'react'
+import { RouterProvider, createBrowserRouter } from 'react-router'
+import { Shell } from '@/components/shell'
+import { LoadError, Message } from '@/components/ui/states'
+import { ButtonLink } from '@/components/ui/button'
+import type { User } from '@/lib/api'
+import { CommandCenterProvider } from '@/lib/command-center'
+import { useUser } from '@/lib/queries'
+import { CommandsPage } from '@/pages/commands'
+import { DashboardPage } from '@/pages/dashboard'
+import { HistoryPage } from '@/pages/history'
+import { LocationPage } from '@/pages/location'
+import { LoginPage } from '@/pages/login'
+import { SettingsPage } from '@/pages/settings'
+
+// Les graphiques pèsent lourd : chargés seulement sur leur page.
+const StatsPage = lazy(() => import('@/pages/stats').then((m) => ({ default: m.StatsPage })))
+
+export function App() {
+  const { data: user, error, refetch, isPending } = useUser()
+  if (isPending) return null
+  if (error) {
+    return (
+      <main className="page-x pt-[calc(var(--safe-top)+3rem)]">
+        <LoadError error={error} onRetry={() => refetch()} />
+      </main>
+    )
+  }
+  return user ? <SignedIn key={user.email} user={user} /> : <LoginPage />
+}
+
+function SignedIn({ user }: { user: User }) {
+  const router = useMemo(
+    () =>
+      createBrowserRouter([
+        {
+          element: <Shell user={user} />,
+          errorElement: <Crash />,
+          children: [
+            { index: true, element: <DashboardPage /> },
+            { path: 'commandes', element: <CommandsPage /> },
+            { path: 'statistiques', element: <StatsPage /> },
+            { path: 'localisation', element: <LocationPage /> },
+            { path: 'historique', element: <HistoryPage /> },
+            { path: 'reglages', element: <SettingsPage user={user} /> },
+            {
+              path: '*',
+              element: (
+                <Message
+                  title="Cette page n'existe pas"
+                  action={<ButtonLink href="/">Retour à la voiture</ButtonLink>}
+                />
+              ),
+            },
+          ],
+        },
+      ]),
+    [user],
+  )
+  return (
+    <CommandCenterProvider>
+      <RouterProvider router={router} />
+    </CommandCenterProvider>
+  )
+}
+
+function Crash() {
+  return (
+    <main className="page-x pt-[calc(var(--safe-top)+3rem)]">
+      <Message
+        title="L'affichage a rencontré une erreur"
+        action={<ButtonLink href="/">Recharger l'application</ButtonLink>}
+      >
+        Rechargez pour continuer. Si une commande était en cours, vérifiez son issue dans l'historique.
+      </Message>
+    </main>
+  )
+}

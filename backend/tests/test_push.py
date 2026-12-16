@@ -1,0 +1,89 @@
+"""Envoi d'une notification chiffrée vers un service push simulé."""
+
+from __future__ import annotations
+
+import base64
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import http_ece
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from mgc.cli import gen_keys
+from mgc.core.config import Settings
+from mgc.notifications.models import PushSubscription
+from mgc.notifications.service import Notifier
+
+
+def b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+class PushService:
+    def __init__(self) -> None:
+        self.status = 201
+        self.headers: dict[str, str] = {}
+        self.body = b""
+        service = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                service.headers = {k.lower(): v for k, v in self.headers.items()}
+                service.body = self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(service.status)
+                self.end_headers()
+
+            def log_message(self, *_: object) -> None:
+                return None
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}/abonnement"
+
+
+@pytest.fixture
+def push_service() -> Iterator[PushService]:
+    service = PushService()
+    thread = threading.Thread(target=service.server.serve_forever, daemon=True)
+    thread.start()
+    yield service
+    service.server.shutdown()
+
+
+@pytest.fixture
+def notifier(capsys: pytest.CaptureFixture[str]) -> Notifier:
+    """Les clés viennent de `mgc gen-keys`, comme dans une vraie installation."""
+    gen_keys()
+    keys = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+    settings = Settings(
+        _env_file=None,
+        vapid_public_key=keys["VAPID_PUBLIC_KEY"],
+        vapid_private_key=keys["VAPID_PRIVATE_KEY"],  # type: ignore[arg-type]
+        vapid_subject="mailto:contact@example.com",
+    )
+    assert settings.push_enabled
+    return Notifier(None, settings)  # type: ignore[arg-type]
+
+
+def test_phone_can_read_the_notification(push_service: PushService, notifier: Notifier) -> None:
+    phone, secret = ec.generate_private_key(ec.SECP256R1()), b"0123456789abcdef"
+    public = phone.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    subscription = PushSubscription(endpoint=push_service.url, p256dh=b64(public), auth=b64(secret))
+    assert notifier._send(subscription, "Voiture déverrouillée") == 201
+    assert push_service.headers["authorization"].startswith("vapid t=")
+    assert int(push_service.headers["ttl"]) > 0
+    assert b"Voiture" not in push_service.body
+    clear = http_ece.decrypt(push_service.body, private_key=phone, auth_secret=secret)
+    assert clear.decode() == "Voiture déverrouillée"
+
+
+def test_expired_subscription_is_reported(push_service: PushService, notifier: Notifier) -> None:
+    phone = ec.generate_private_key(ec.SECP256R1())
+    public = phone.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    push_service.status = 410
+    subscription = PushSubscription(
+        endpoint=push_service.url, p256dh=b64(public), auth=b64(b"0" * 16)
+    )
+    assert notifier._send(subscription, "x") == 410

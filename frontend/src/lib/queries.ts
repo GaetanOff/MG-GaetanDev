@@ -1,0 +1,259 @@
+import {
+  QueryCache,
+  QueryClient,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import {
+  ApiError,
+  type AppConfig,
+  type Command,
+  type CommandParams,
+  type CommandType,
+  type Dashboard,
+  type JournalEntry,
+  type JournalKind,
+  type Notification,
+  type Preferences,
+  type SaicAccount,
+  type Stats,
+  type StatsRange,
+  type Trip,
+  type User,
+  del,
+  get,
+  isCommandActive,
+  patch,
+  post,
+  put,
+} from '@/lib/api'
+
+const IDLE_REFRESH_MS = 60_000
+const BUSY_REFRESH_MS = 1_200
+const COMMAND_REFRESH_MS = 900
+
+export const queryClient: QueryClient = new QueryClient({
+  queryCache: new QueryCache({
+    // Session expirée, quelle que soit la page : retour à l'écran de connexion.
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 401) {
+        queryClient.setQueryData(keys.user, null)
+      }
+    },
+  }),
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      // Une erreur 4xx ne se corrige pas en insistant.
+      retry: (count, error) =>
+        count < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
+    },
+  },
+})
+
+export const keys = {
+  user: ['user'] as const,
+  dashboard: ['dashboard'] as const,
+  history: ['history'] as const,
+  notifications: ['notifications'] as const,
+  preferences: ['preferences'] as const,
+  saic: ['saic'] as const,
+}
+
+export function useUser() {
+  return useQuery({
+    queryKey: keys.user,
+    queryFn: async () => {
+      try {
+        return await get<User>('/auth/me')
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) return null
+        throw error
+      }
+    },
+    staleTime: Infinity,
+  })
+}
+
+export function useDashboard() {
+  return useQuery({
+    queryKey: keys.dashboard,
+    queryFn: () => get<Dashboard>('/vehicle'),
+    refetchInterval: ({ state }) => {
+      const data = state.data
+      const busy = data?.connection.status === 'syncing' || isCommandActive(data?.active_command)
+      return busy ? BUSY_REFRESH_MS : IDLE_REFRESH_MS
+    },
+    refetchOnWindowFocus: 'always',
+  })
+}
+
+export function useRefreshVehicle() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => post<void>('/vehicle/refresh'),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.dashboard }),
+  })
+}
+
+export interface CommandRequest {
+  type: CommandType
+  params?: CommandParams
+}
+
+/** Identifie un geste. Disponible aussi hors HTTPS, contrairement à crypto.randomUUID. */
+const newKey = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+
+export function useSendCommand() {
+  const client = useQueryClient()
+  const { mutateAsync, isPending } = useMutation({
+    // La clé accompagne le geste : si le réseau coupe, le renvoi ne lance pas de seconde commande.
+    mutationFn: ({ type, params = {}, key }: CommandRequest & { key: string }) =>
+      post<Command>('/commands', { type, params, confirmed: true, idempotency_key: key }),
+    retry: (count, error) => count < 2 && error instanceof ApiError && error.isOffline,
+    retryDelay: 1_000,
+    onSuccess: (command) => {
+      client.setQueryData(['command', command.id], command)
+      client.setQueryData<Dashboard>(
+        keys.dashboard,
+        (current) => current && { ...current, active_command: command },
+      )
+    },
+  })
+  return {
+    isPending,
+    send: (request: CommandRequest) => mutateAsync({ ...request, key: newKey() }),
+  }
+}
+
+export function useCommand(id: string | null) {
+  return useQuery({
+    queryKey: ['command', id],
+    queryFn: () => get<Command>(`/commands/${id}`),
+    enabled: id !== null,
+    staleTime: 0,
+    refetchInterval: ({ state }) =>
+      !state.data || isCommandActive(state.data) ? COMMAND_REFRESH_MS : false,
+  })
+}
+
+export const useStats = (range: StatsRange) =>
+  useQuery({
+    queryKey: ['stats', range],
+    queryFn: () => get<Stats>(`/stats?range=${range}`),
+    placeholderData: (previous) => previous,
+  })
+
+export const useRecentTrips = (limit: number) =>
+  useQuery({
+    queryKey: ['trips', limit],
+    queryFn: () => get<Trip[]>(`/trips?limit=${limit}`),
+  })
+
+const JOURNAL_PAGE = 30
+
+export const useJournal = (kind: JournalKind | null) =>
+  useInfiniteQuery({
+    queryKey: [...keys.history, kind],
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: String(JOURNAL_PAGE) })
+      if (kind) params.set('kind', kind)
+      if (pageParam) params.set('before', pageParam)
+      return get<JournalEntry[]>(`/history?${params}`)
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => (page.length < JOURNAL_PAGE ? undefined : page.at(-1)?.at),
+  })
+
+export const useNotifications = () =>
+  useQuery({
+    queryKey: keys.notifications,
+    queryFn: () => get<{ unread: number; items: Notification[] }>('/notifications'),
+    refetchInterval: IDLE_REFRESH_MS,
+  })
+
+export function useMarkNotificationsRead() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => post<void>('/notifications/read'),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.notifications }),
+  })
+}
+
+export const useAppConfig = () =>
+  useQuery({
+    queryKey: ['app-config'],
+    queryFn: () => get<AppConfig>('/settings/app'),
+    staleTime: Infinity,
+  })
+
+export const usePreferences = () =>
+  useQuery({ queryKey: keys.preferences, queryFn: () => get<Preferences>('/settings/preferences') })
+
+export function useUpdatePreferences() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (change: Partial<Preferences>) =>
+      patch<Preferences>('/settings/preferences', change),
+    onMutate: async (change) => {
+      await client.cancelQueries({ queryKey: keys.preferences })
+      const previous = client.getQueryData<Preferences>(keys.preferences)
+      client.setQueryData<Preferences>(keys.preferences, (p) => p && { ...p, ...change })
+      return { previous }
+    },
+    onError: (_error, _change, context) =>
+      client.setQueryData(keys.preferences, context?.previous),
+    onSuccess: (saved) => client.setQueryData(keys.preferences, saved),
+  })
+}
+
+export const useSaicAccount = (enabled: boolean) =>
+  useQuery({
+    queryKey: keys.saic,
+    queryFn: () => get<SaicAccount>('/settings/saic'),
+    enabled,
+  })
+
+export function useConnectSaic() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { username: string; password: string; phone_country_code?: string }) =>
+      put<SaicAccount>('/settings/saic', body),
+    onSuccess: (account) => {
+      client.setQueryData(keys.saic, account)
+      client.invalidateQueries({ queryKey: keys.dashboard })
+    },
+  })
+}
+
+export function useForgetSaic() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => del<void>('/settings/saic'),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: keys.saic })
+      client.invalidateQueries({ queryKey: keys.dashboard })
+    },
+  })
+}
+
+export const useDemoScenario = (enabled: boolean) =>
+  useQuery({
+    queryKey: ['demo-scenario'],
+    queryFn: () => get<{ scenario: string }>('/demo/scenario'),
+    enabled,
+  })
+
+export function useSetDemoScenario() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (scenario: string) => put<{ scenario: string }>('/demo/scenario', { scenario }),
+    onSuccess: (data) => {
+      client.setQueryData(['demo-scenario'], data)
+      client.invalidateQueries({ queryKey: keys.dashboard })
+    },
+  })
+}

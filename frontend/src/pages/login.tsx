@@ -1,0 +1,132 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { type FormEvent, useEffect, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Field } from '@/components/ui/controls'
+import { LoadError } from '@/components/ui/states'
+import { VehicleStage } from '@/components/vehicle/vehicle-stage'
+import { type AppMode, type User, get, post } from '@/lib/api'
+import { keys } from '@/lib/queries'
+
+export function LoginPage() {
+  const client = useQueryClient()
+  // Déconnexion ou session expirée : rien de la voiture ne reste en mémoire.
+  useEffect(() => {
+    client.removeQueries({ type: 'inactive' })
+  }, [client])
+
+  const { data, error, refetch } = useQuery({
+    queryKey: ['auth-status'],
+    queryFn: () => get<{ mode: AppMode; has_user: boolean }>('/auth/status'),
+  })
+
+  return (
+    <main className="page-x grid min-h-dvh items-center pt-[calc(var(--safe-top)+2rem)] pb-[calc(var(--safe-bottom)+2rem)] lg:grid-cols-[1.5fr_1fr] lg:gap-16 lg:px-16">
+      <VehicleStage className="-mx-5 lg:mx-0" />
+      <div className="mx-auto w-full max-w-sm">
+        <h1 className="text-[2rem] leading-tight font-medium tracking-tight">MG Companion</h1>
+        <p className="mt-1 text-muted">Your MG, Your Control.</p>
+        <div className="mt-8 min-h-64">
+          {error ? (
+            <LoadError error={error} onRetry={() => refetch()} />
+          ) : !data ? null : data.mode === 'demo' ? (
+            <DemoEntry />
+          ) : data.has_user ? (
+            <LoginForm />
+          ) : (
+            <FirstRun />
+          )}
+        </div>
+      </div>
+    </main>
+  )
+}
+
+function useSignIn() {
+  const client = useQueryClient()
+  const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+  const signIn = async (path: string, body?: unknown) => {
+    setPending(true)
+    setError(null)
+    try {
+      client.setQueryData(keys.user, await post<User>(path, body))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'La connexion a échoué.')
+      setPending(false)
+    }
+  }
+  return { signIn, error, pending }
+}
+
+function LoginForm() {
+  const { signIn, error, pending } = useSignIn()
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    void signIn('/auth/login', { email: form.get('email'), password: form.get('password') })
+  }
+  return (
+    <form onSubmit={submit} className="grid gap-4">
+      <Field
+        label="Adresse e-mail"
+        name="email"
+        type="email"
+        autoComplete="username"
+        autoCapitalize="none"
+        required
+      />
+      <Field
+        label="Mot de passe"
+        name="password"
+        type="password"
+        autoComplete="current-password"
+        required
+      />
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+      <Button type="submit" variant="primary" pending={pending} className="mt-2">
+        Se connecter
+      </Button>
+    </form>
+  )
+}
+
+function DemoEntry() {
+  const { signIn, error, pending } = useSignIn()
+  return (
+    <>
+      <p className="text-muted">
+        Mode démo : une MG3 simulée, avec un historique fictif. Aucune commande n'est envoyée à une
+        vraie voiture.
+      </p>
+      {error && (
+        <p role="alert" className="mt-4 text-sm text-danger">
+          {error}
+        </p>
+      )}
+      <Button
+        variant="primary"
+        className="mt-6 w-full"
+        pending={pending}
+        onClick={() => signIn('/auth/demo')}
+      >
+        Ouvrir la démo
+      </Button>
+    </>
+  )
+}
+
+function FirstRun() {
+  return (
+    <>
+      <p>Aucun compte n'existe encore sur ce serveur.</p>
+      <p className="mt-2 text-muted">Créez le vôtre depuis le serveur, puis rechargez cette page :</p>
+      <code className="mt-4 block overflow-x-auto rounded-lg bg-surface px-4 py-3 font-mono text-sm">
+        docker compose exec app mgc create-user vous@exemple.fr
+      </code>
+    </>
+  )
+}

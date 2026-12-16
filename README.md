@@ -1,0 +1,89 @@
+# MG Companion
+
+*Your MG, Your Control.* Une application web pour suivre et commander une MG3 Hybrid+, installable sur
+iPhone et hébergée chez vous.
+
+- État de la voiture : autonomie, carburant, kilométrage, portes, pneus, batterie 12 V
+- Commandes : verrouillage, climatisation, sièges chauffants, feux, avec suivi jusqu'à la confirmation
+- Statistiques, trajets et consommation estimée, déduits de vos propres relevés
+- Dernière position connue, journal, notifications
+- Mode démo complet, sans compte MG
+
+## Démarrer
+
+```bash
+cp .env.example .env
+docker compose build
+docker compose run --rm --no-deps app mgc gen-keys   # recopiez le résultat dans .env
+docker compose up -d
+```
+
+La démo s'ouvre sur `http://localhost:8080`. Pour votre voiture et votre reverse proxy, suivez
+[Installation et exploitation](docs/03-exploitation.md).
+
+## À savoir avant de s'y fier
+
+**L'intégration MG n'a pas encore été essayée sur une vraie voiture.** Elle s'appuie sur un client
+communautaire maintenu et sur des relevés publics de MG3 Hybrid+, et elle est testée contre une
+passerelle simulée qui applique le même protocole. La commande `mgc saic-probe` montre ce que votre
+voiture transmet réellement, sans rien lui envoyer.
+
+- L'API n'est pas officielle : MG peut la changer ou la fermer.
+- MG n'accepte qu'une session par compte. L'application officielle et celle-ci se déconnectent l'une
+  l'autre. MG Companion lui laisse la place pendant 15 minutes.
+- MG ne fournit ni trajets ni consommation. L'historique commence à la première synchronisation.
+- Sur les MG3 en logiciel 25.5, le chauffage et la climatisation à distance ont un défaut connu, que
+  l'application contourne.
+
+Le détail est dans l'[étude de faisabilité](docs/01-faisabilite-saic.md).
+
+## Documentation
+
+| Document | Contenu |
+|---|---|
+| [Faisabilité](docs/01-faisabilite-saic.md) | Ce que l'API permet sur MG3 Hybrid+, preuves et limites |
+| [Architecture](docs/02-architecture.md) | Découpage, décisions, sécurité |
+| [Exploitation](docs/03-exploitation.md) | Installation, proxy, sauvegarde, mise à jour, dépannage |
+| [iPhone](docs/04-iphone-pwa.md) | Installation, notifications et limites de Safari |
+
+## Développer
+
+Il faut Python 3.13 avec [uv](https://docs.astral.sh/uv/), Node 24 et Docker.
+
+```bash
+docker run -d --name mgc-dev-db -e POSTGRES_USER=mgc -e POSTGRES_PASSWORD=mgc \
+  -p 127.0.0.1:5544:5432 postgres:17-alpine
+
+# API en démo, sur le port 8010
+cd backend
+export DATABASE_URL=postgresql+asyncpg://mgc:mgc@127.0.0.1:5544/mgc_demo
+export PUBLIC_ORIGIN=http://localhost:5173
+uv run mgc migrate
+uv run uvicorn --factory mgc.main:create_app --port 8010 --reload
+
+# Interface, sur http://localhost:5173
+cd frontend
+npm install
+npm run dev
+```
+
+Vérifier :
+
+```bash
+cd backend && uv run ruff check . && uv run mypy && uv run pytest
+cd frontend && npm test && npm run build && npm run e2e
+```
+
+Les tests utilisent la base de développement du port 5544 et créent leurs propres bases
+(`mgc_test_*`, `mgc_e2e_*`). Aucun test ne contacte les serveurs MG.
+
+## Licences
+
+Client SAIC : [saic-python-client-ng](https://github.com/SAIC-iSmart-API/saic-python-client-ng), MIT.
+Connaissances propres à la MG3 : [saic_ismart](https://github.com/tanguymossion/saic_ismart), MIT.
+Carte : OpenFreeMap, © OpenMapTiles, données OpenStreetMap.
+
+L'image de la voiture (`frontend/src/assets/mg3-*.webp`) vient du configurateur de MG Motor France et
+lui appartient. Elle convient à un usage privé : **remplacez-la avant de rendre ce dépôt public.**
+
+Projet personnel, sans lien avec SAIC Motor ni MG Motor.

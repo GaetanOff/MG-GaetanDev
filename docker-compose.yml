@@ -1,0 +1,66 @@
+name: mg-companion
+
+services:
+  app:
+    build: .
+    image: mg-companion
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_MODE: ${APP_MODE:-demo}
+      # Une base par mode : la démo ne touche jamais à vos données.
+      DATABASE_URL: postgresql+asyncpg://mgc:${POSTGRES_PASSWORD:-}@db:5432/mgc_${APP_MODE:-demo}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      MASTER_KEY: ${MASTER_KEY:-}
+      TIMEZONE: ${TIMEZONE:-Europe/Paris}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SAIC_POLL_MINUTES: ${SAIC_POLL_MINUTES:-15}
+      SAIC_WAKE_HOURS: ${SAIC_WAKE_HOURS:-24}
+      TANK_CAPACITY_L: ${TANK_CAPACITY_L:-36}
+      UNLOCKED_ALERT_MINUTES: ${UNLOCKED_ALERT_MINUTES:-15}
+      MAP_STYLE_URL: ${MAP_STYLE_URL:-https://tiles.openfreemap.org/styles/dark}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+    # HTTP simple, à placer derrière votre reverse proxy. Accessible depuis le serveur seulement,
+    # sauf si vous changez BIND_ADDRESS.
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-8080}:8000"
+    networks: [internal, default]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Laisse une commande en cours se terminer avant l'arrêt.
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mgc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - db:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mgc -d postgres"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+      start_period: 20s
+      start_interval: 1s
+
+networks:
+  # Sans accès à internet ni au réseau local : la base n'en a pas besoin.
+  internal:
+    internal: true
+
+volumes:
+  db:

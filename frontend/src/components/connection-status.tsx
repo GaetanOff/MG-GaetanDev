@@ -1,0 +1,60 @@
+import clsx from 'clsx'
+import type { Connection } from '@/lib/api'
+import { formatAgo, formatTime } from '@/lib/format'
+
+const LABELS: Record<Connection['status'], string> = {
+  online: 'Connectée',
+  syncing: 'Synchronisation',
+  paused: 'En pause',
+  error: 'Erreur de communication',
+  unavailable: 'Voiture injoignable',
+  stale: 'Données anciennes',
+  not_configured: 'Compte MG à configurer',
+}
+
+const DOTS: Record<Connection['status'], string> = {
+  online: 'bg-ok',
+  syncing: 'bg-accent animate-pulse',
+  paused: 'bg-muted',
+  error: 'bg-danger',
+  unavailable: 'bg-warn',
+  stale: 'bg-warn',
+  not_configured: 'bg-muted',
+}
+
+/** Date affichée : celle du relevé de la voiture, pas celle de la dernière requête. */
+export function ConnectionStatus({ connection }: { connection: Connection }) {
+  const { status, captured_at } = connection
+  return (
+    <p role="status" className="flex min-w-0 items-center gap-2 text-sm">
+      <span aria-hidden className={clsx('size-2 shrink-0 rounded-full', DOTS[status])} />
+      <span className="truncate">
+        {LABELS[status]}
+        {captured_at && status !== 'syncing' && (
+          <span className="text-muted"> · {formatAgo(captured_at)}</span>
+        )}
+      </span>
+    </p>
+  )
+}
+
+/** Explique une situation dégradée, et ce que valent les données affichées. */
+export function connectionNotice({
+  status,
+  message,
+  captured_at,
+  paused_until,
+}: Connection): string | null {
+  const since = captured_at ? ` Dernier relevé ${formatAgo(captured_at)}.` : ''
+  switch (status) {
+    case 'error':
+    case 'unavailable':
+      return `${message ?? 'La synchronisation a échoué.'}${since}`
+    case 'stale':
+      return `La voiture n'a rien transmis récemment.${since} Actualisez pour la réveiller.`
+    case 'paused':
+      return `${message ?? 'La synchronisation est en pause.'}${paused_until ? ` Reprise vers ${formatTime(paused_until)}.` : ''}`
+    default:
+      return null
+  }
+}

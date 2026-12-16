@@ -1,0 +1,239 @@
+"""Le vrai client SAIC contre la passerelle simulée."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mgc.providers.base import (
+    CommandBusy,
+    CommandRejected,
+    InvalidCredentials,
+    ServiceDown,
+    SessionState,
+    SessionTakenOver,
+    VehicleUnreachable,
+)
+from mgc.providers.saic.provider import SaicVehicleProvider
+from mgc.providers.saic.session import SaicCredentials, SaicSession
+from mgc.vehicle.domain import (
+    Climate,
+    ClimateMode,
+    CommandParams,
+    CommandType,
+    VehicleCommand,
+    matches_expectation,
+)
+from tests.fake_gateway import PASSWORD, USERNAME, FakeGateway
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = datetime.now(tz=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **delta: float) -> None:
+        self.now += timedelta(**delta)
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+def make_provider(
+    gateway: FakeGateway, clock: Clock, *, password: str = PASSWORD, fan_first: bool = True
+) -> SaicVehicleProvider:
+    session = SaicSession(
+        SaicCredentials(USERNAME, password),
+        base_uri=gateway.base_uri,
+        poll_delay_seconds=0.01,
+        clock=clock,
+    )
+    return SaicVehicleProvider(
+        session, fan_before_climate=lambda: fan_first, fan_settle_seconds=0, clock=clock
+    )
+
+
+@pytest.fixture
+async def provider(gateway: FakeGateway, clock: Clock) -> AsyncIterator[SaicVehicleProvider]:
+    provider = make_provider(gateway, clock)
+    yield provider
+    await provider.close()
+
+
+async def ignore() -> None:
+    return None
+
+
+LOCK = VehicleCommand(type=CommandType.LOCK)
+UNLOCK = VehicleCommand(type=CommandType.UNLOCK)
+
+
+def climate(mode: ClimateMode) -> VehicleCommand:
+    return VehicleCommand(type=CommandType.CLIMATE_START, params=CommandParams(mode=mode))
+
+
+async def test_cached_read_never_wakes_the_car(
+    gateway: FakeGateway, provider: SaicVehicleProvider
+) -> None:
+    status = await provider.read_cached()
+    assert status.odometer_km == 2167.0
+    assert status.door_driver is None  # absent du cache
+    assert gateway.live_reads == 0
+
+
+async def test_live_read_follows_event_id(
+    gateway: FakeGateway, provider: SaicVehicleProvider
+) -> None:
+    status = await provider.read_live(user_initiated=True)
+    assert status.door_driver is False
+    assert gateway.live_reads == 1
+    assert gateway.logins == 1
+
+
+async def test_session_is_reused(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
+    for _ in range(3):
+        await provider.read_cached()
+    assert gateway.logins == 1
+
+
+async def test_expired_token_is_renewed(gateway: FakeGateway, clock: Clock) -> None:
+    gateway.token_lifetime = 30  # sous la marge de sécurité : à renouveler à chaque appel
+    provider = make_provider(gateway, clock)
+    await provider.read_cached()
+    await provider.read_cached()
+    assert gateway.logins >= 2
+    await provider.close()
+
+
+async def test_background_yields_to_official_app(
+    gateway: FakeGateway, provider: SaicVehicleProvider, clock: Clock
+) -> None:
+    await provider.read_cached()
+    gateway.official_app_logs_in()
+    with pytest.raises(SessionTakenOver):
+        await provider.read_cached()
+    assert provider.session.state is SessionState.PAUSED
+
+    with pytest.raises(SessionTakenOver):
+        await provider.read_cached()
+    assert gateway.logins == 1, "aucune reconnexion pendant la pause"
+
+    clock.advance(seconds=901)
+    await provider.read_cached()
+    assert gateway.logins == 2
+
+
+async def test_user_action_takes_the_session_back(
+    gateway: FakeGateway, provider: SaicVehicleProvider
+) -> None:
+    await provider.read_cached()
+    gateway.official_app_logs_in()
+    reply = await provider.execute(UNLOCK, ignore)
+    assert reply.status is not None
+    assert reply.status.locked is False
+    assert len(gateway.commands) == 1, "la commande n'est transmise qu'une fois"
+
+
+async def test_wrong_password_stops_everything(gateway: FakeGateway, clock: Clock) -> None:
+    provider = make_provider(gateway, clock, password="mauvais")
+    for _ in range(3):
+        with pytest.raises(InvalidCredentials):
+            await provider.read_cached()
+    assert provider.session.state is SessionState.INVALID_CREDENTIALS
+    await provider.close()
+
+
+async def test_server_down(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
+    await provider.read_cached()
+    gateway.down = True
+    with pytest.raises(ServiceDown):
+        await provider.read_cached()
+
+
+async def test_lock_reports_progress(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
+    gateway.status["lockStatus"] = 0
+    accepted = 0
+
+    async def on_accepted() -> None:
+        nonlocal accepted
+        accepted += 1
+
+    reply = await provider.execute(LOCK, on_accepted)
+    assert accepted == 1
+    assert reply.status is not None
+    assert matches_expectation(LOCK, reply.status)
+    assert gateway.commands == [{"type": "1", "params": {}}]
+
+
+@pytest.mark.parametrize(
+    ("code", "error"), [(3, CommandBusy), (8, CommandRejected), (4, VehicleUnreachable)]
+)
+async def test_refusals_are_definite(
+    gateway: FakeGateway, provider: SaicVehicleProvider, code: int, error: type[Exception]
+) -> None:
+    await provider.identify()
+    gateway.refuse_code = code
+    accepted = False
+
+    async def on_accepted() -> None:
+        nonlocal accepted
+        accepted = True
+
+    with pytest.raises(error) as caught:
+        await provider.execute(LOCK, on_accepted)
+    assert caught.value.outcome_unknown is False  # type: ignore[attr-defined]
+    assert accepted is False
+
+
+async def test_heat_starts_the_fan_first(
+    gateway: FakeGateway, provider: SaicVehicleProvider
+) -> None:
+    """Contournement MY25.5 : ventilation, réponse de la voiture, puis chaud."""
+    reply = await provider.execute(climate(ClimateMode.HEAT), ignore)
+    assert [c["params"][19] for c in gateway.commands] == [1, 2]
+    assert gateway.commands[1]["params"][20] == 14
+    assert reply.status is not None
+    assert reply.status.climate is Climate.ON
+
+
+async def test_fan_first_can_be_disabled(gateway: FakeGateway, clock: Clock) -> None:
+    provider = make_provider(gateway, clock, fan_first=False)
+    await provider.execute(climate(ClimateMode.COOL), ignore)
+    assert [c["params"][19] for c in gateway.commands] == [2]
+    await provider.close()
+
+
+async def test_fan_and_defrost_are_single_commands(
+    gateway: FakeGateway, provider: SaicVehicleProvider
+) -> None:
+    await provider.execute(climate(ClimateMode.FAN), ignore)
+    await provider.execute(climate(ClimateMode.DEFROST), ignore)
+    assert [c["params"][19] for c in gateway.commands] == [1, 5]
+
+
+async def test_seats_and_rear_window(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
+    seats = VehicleCommand(type=CommandType.SEAT_HEAT, params=CommandParams(left=True, right=False))
+    reply = await provider.execute(seats, ignore)
+    assert reply.status is not None
+    assert matches_expectation(seats, reply.status)
+    window = VehicleCommand(type=CommandType.REAR_WINDOW_HEAT, params=CommandParams(on=True))
+    reply = await provider.execute(window, ignore)
+    assert reply.status is not None
+    assert reply.status.rear_window_heat is True
+
+
+async def test_find_car_with_and_without_horn(
+    gateway: FakeGateway, provider: SaicVehicleProvider
+) -> None:
+    for horn in (False, True):
+        await provider.execute(
+            VehicleCommand(type=CommandType.FIND_CAR, params=CommandParams(horn=horn)), ignore
+        )
+    assert [c["params"][2] for c in gateway.commands] == [0, 1]
+    assert [c["params"][3] for c in gateway.commands] == [1, 1]

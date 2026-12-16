@@ -1,0 +1,231 @@
+"""Conversion des réponses SAIC vers le modèle métier.
+
+Les unités et valeurs sentinelles propres à la MG3 Hybrid+ sont regroupées ici. Leurs sources
+sont citées dans docs/01-faisabilite-saic.md.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from saic_ismart_client_ng.api.schema import GpsPosition
+from saic_ismart_client_ng.api.vehicle import BasicVehicleStatus, VinInfo
+
+from mgc.providers.base import EmptyStatus
+from mgc.vehicle.domain import (
+    Climate,
+    CommandCapability,
+    CommandType,
+    Evidence,
+    ReadSource,
+    VehicleIdentity,
+    VehicleStatus,
+)
+
+NOT_AVAILABLE = -128
+_INVALID_TIMESTAMPS = frozenset({0, 2147483647})
+_PSI_X2_TO_BAR = 0.0689476 / 2
+_CLOCK_SKEW = timedelta(minutes=10)
+
+MG3_SERIES = "ZP22"
+
+_CLIMATE = {0: Climate.OFF, 1: Climate.FAN, 2: Climate.ON, 5: Climate.DEFROST}
+
+
+@dataclass(frozen=True)
+class SensorMap:
+    """Capteurs déclarés par `vehicleModelConfiguration`."""
+
+    doors: tuple[bool, bool, bool, bool] = (True, True, True, True)
+    windows: tuple[bool, bool, bool, bool] = (True, False, False, False)
+    boot: bool = True
+    bonnet: bool = False
+    exterior_temp: bool = False
+    seat_heat: bool = True
+
+    @classmethod
+    def from_config(cls, config: Mapping[str, str]) -> SensorMap:
+        default = cls()
+        return cls(
+            doors=_digits(config.get("DOOR"), default.doors),
+            # Ordre supposé, celui de l'état : conducteur, passager, arrière gauche, arrière droit.
+            windows=_digits(config.get("WINDOW"), default.windows),
+            boot=_flag(config.get("BOOT"), default.boot),
+            bonnet=_flag(config.get("BONNUT"), default.bonnet),
+            exterior_temp=_flag(config.get("EXTEMP"), default.exterior_temp),
+            seat_heat=_flag(config.get("HEATEDSEAT"), default.seat_heat),
+        )
+
+
+def _digits(
+    value: str | None, default: tuple[bool, bool, bool, bool]
+) -> tuple[bool, bool, bool, bool]:
+    if value is None or len(value) != 4 or not value.isdigit():
+        return default
+    a, b, c, d = (digit != "0" for digit in value)
+    return (a, b, c, d)
+
+
+def _flag(value: str | None, default: bool) -> bool:
+    return default if value is None or value == "" else value != "0"
+
+
+def model_config(vin: VinInfo) -> dict[str, str]:
+    return {
+        str(item.itemCode).strip().upper(): str(item.itemValue).strip()
+        for item in vin.vehicleModelConfiguration
+        if item.itemCode is not None and item.itemValue is not None
+    }
+
+
+def to_identity(vin: VinInfo) -> VehicleIdentity:
+    if not vin.vin:
+        raise EmptyStatus("MG n'a pas renvoyé d'identifiant pour ce véhicule.")
+    config = model_config(vin)
+    commands = [
+        CommandCapability(type=CommandType.LOCK, evidence=Evidence.REPORTED),
+        CommandCapability(type=CommandType.UNLOCK, evidence=Evidence.REPORTED),
+    ]
+    if _flag(config.get("T11"), True):
+        commands += [
+            CommandCapability(type=CommandType.CLIMATE_START, evidence=Evidence.PARTIAL),
+            CommandCapability(type=CommandType.CLIMATE_STOP, evidence=Evidence.REPORTED),
+        ]
+    if SensorMap.from_config(config).seat_heat:
+        commands.append(CommandCapability(type=CommandType.SEAT_HEAT, evidence=Evidence.REPORTED))
+    commands += [
+        CommandCapability(type=CommandType.REAR_WINDOW_HEAT, evidence=Evidence.UNVERIFIED),
+        CommandCapability(type=CommandType.FIND_CAR, evidence=Evidence.UNVERIFIED),
+    ]
+    model = (vin.modelName or "").strip()
+    series = (vin.series or "").strip()
+    name = "MG3 Hybrid+" if series.upper().startswith(MG3_SERIES) else model or "MG"
+    return VehicleIdentity(
+        vin=vin.vin,
+        name=name,
+        model_year=(vin.modelYear or "").strip() or None,
+        series=series or None,
+        color=(vin.colorName or "").strip() or None,
+        commands=tuple(commands),
+    )
+
+
+def to_status(
+    basic: BasicVehicleStatus | None,
+    gps: GpsPosition | None,
+    status_time: int | None,
+    *,
+    source: ReadSource,
+    sensors: SensorMap,
+    now: datetime,
+) -> VehicleStatus:
+    """Normalise un relevé. Lève EmptyStatus si MG a renvoyé une réponse générique."""
+    if basic is None:
+        raise EmptyStatus
+    captured_at = _timestamp(status_time, now)
+    odometer = _scaled(basic.mileage, 10, minimum=1)
+    if captured_at is None or odometer is None:
+        raise EmptyStatus
+
+    doors = (basic.driverDoor, basic.passengerDoor, basic.rearLeftDoor, basic.rearRightDoor)
+    door = [_open(v) if s else None for v, s in zip(doors, sensors.doors, strict=True)]
+    windows = (
+        basic.driverWindow,
+        basic.passengerWindow,
+        basic.rearLeftWindow,
+        basic.rearRightWindow,
+    )
+    window = [_open(v) if s else None for v, s in zip(windows, sensors.windows, strict=True)]
+    latitude, longitude, position_at = _position(gps, now)
+
+    return VehicleStatus(
+        captured_at=captured_at,
+        source=source,
+        locked=_open(basic.lockStatus),
+        door_driver=door[0],
+        door_passenger=door[1],
+        door_rear_left=door[2],
+        door_rear_right=door[3],
+        boot=_open(basic.bootStatus) if sensors.boot else None,
+        bonnet=_open(basic.bonnetStatus) if sensors.bonnet else None,
+        window_driver=window[0],
+        window_passenger=window[1],
+        window_rear_left=window[2],
+        window_rear_right=window[3],
+        engine_running=None if basic.engineStatus is None else basic.engineStatus == 1,
+        handbrake=None if basic.handBrake is None else basic.handBrake == 1,
+        fuel_pct=_ranged(basic.fuelLevelPrc, 0, 100),
+        fuel_range_km=_scaled(basic.fuelRange, 10, minimum=0, maximum=20000),
+        odometer_km=odometer,
+        journey_id=_ranged(basic.currentJourneyId, 1, 2**31),
+        journey_km=_scaled(basic.currentJourneyDistance, 10, minimum=0),
+        interior_temp_c=_temperature(basic.interiorTemperature),
+        exterior_temp_c=_temperature(basic.exteriorTemperature) if sensors.exterior_temp else None,
+        aux_battery_v=_scaled(basic.batteryVoltage, 10, minimum=50, maximum=200),
+        tyre_front_left_bar=_tyre(basic.frontLeftTyrePressure),
+        tyre_front_right_bar=_tyre(basic.frontRightTyrePressure),
+        tyre_rear_left_bar=_tyre(basic.rearLeftTyrePressure),
+        tyre_rear_right_bar=_tyre(basic.rearRightTyrePressure),
+        climate=_CLIMATE.get(basic.remoteClimateStatus)
+        if basic.remoteClimateStatus is not None
+        else None,
+        rear_window_heat=_open(basic.rmtHtdRrWndSt),
+        seat_heat_left=_open(basic.frontLeftSeatHeatLevel) if sensors.seat_heat else None,
+        seat_heat_right=_open(basic.frontRightSeatHeatLevel) if sensors.seat_heat else None,
+        hybrid_battery_raw=_ranged(basic.extendedData1, 0, 100),
+        latitude=latitude,
+        longitude=longitude,
+        position_at=position_at,
+    )
+
+
+def _open(value: int | None) -> bool | None:
+    return None if value is None or value < 0 else value > 0
+
+
+def _ranged(value: int | None, minimum: int, maximum: int) -> int | None:
+    return value if value is not None and minimum <= value <= maximum else None
+
+
+def _scaled(
+    value: int | None, divisor: int, *, minimum: int, maximum: int = 2**31 - 2
+) -> float | None:
+    return value / divisor if value is not None and minimum <= value <= maximum else None
+
+
+def _temperature(value: int | None) -> int | None:
+    # 87 est une autre valeur « absente », relevée par la passerelle MQTT.
+    if value is None or value == 87 or not NOT_AVAILABLE < value < 127:
+        return None
+    return value
+
+
+def _tyre(value: int | None) -> float | None:
+    return round(value * _PSI_X2_TO_BAR, 2) if value is not None and 0 < value <= 255 else None
+
+
+def _timestamp(value: int | None, now: datetime) -> datetime | None:
+    if value is None or value in _INVALID_TIMESTAMPS or value < 0:
+        return None
+    try:
+        parsed = datetime.fromtimestamp(value, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return None if parsed > now + _CLOCK_SKEW else min(parsed, now)
+
+
+def _position(
+    gps: GpsPosition | None, now: datetime
+) -> tuple[float | None, float | None, datetime | None]:
+    point = gps.wayPoint.position if gps and gps.wayPoint else None
+    if gps is None or point is None or not point.latitude or not point.longitude:
+        return None, None, None
+    # Le cache n'indique pas la qualité du signal. Une lecture directe sans signal est ignorée.
+    if gps.gpsStatus in (0, 1):
+        return None, None, None
+    latitude, longitude = point.latitude / 1_000_000, point.longitude / 1_000_000
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return None, None, None
+    return latitude, longitude, _timestamp(gps.timeStamp, now)

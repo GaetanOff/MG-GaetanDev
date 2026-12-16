@@ -1,0 +1,409 @@
+"""Parcours complets par l'API HTTP, sur PostgreSQL."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import select, text
+
+from mgc.cli import _create_user
+from mgc.commands.models import Command
+from mgc.core import config
+from mgc.core.config import Settings
+from mgc.services import Services
+from tests.conftest import WRITE_HEADERS, running_app
+from tests.fake_gateway import PASSWORD, USERNAME, VIN, FakeGateway
+
+OWNER = "proprietaire@example.com"
+OWNER_PASSWORD = "un-mot-de-passe-solide"
+
+
+async def send(
+    client: httpx.AsyncClient, method: str, url: str, json: Any = None
+) -> httpx.Response:
+    return await client.request(method, url, json=json, headers=WRITE_HEADERS)
+
+
+def services_of(client: httpx.AsyncClient) -> Services:
+    services: Services = client.app.state.services  # type: ignore[attr-defined]
+    return services
+
+
+async def run_command(
+    client: httpx.AsyncClient, type_: str, *, confirmed: bool = True, **params: Any
+) -> dict[str, Any]:
+    response = await send(
+        client,
+        "POST",
+        "/api/commands",
+        {
+            "type": type_,
+            "params": params,
+            "confirmed": confirmed,
+            "idempotency_key": uuid.uuid4().hex,
+        },
+    )
+    assert response.status_code == 202, response.text
+    command: dict[str, Any] = response.json()
+    for _ in range(400):
+        command = (await client.get(f"/api/commands/{command['id']}")).json()
+        if command["finished_at"]:
+            return command
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"commande sans fin : {command}")
+
+
+async def wait_until_synced(client: httpx.AsyncClient) -> dict[str, Any]:
+    for _ in range(400):
+        dashboard: dict[str, Any] = (await client.get("/api/vehicle")).json()
+        if dashboard["connection"]["status"] != "syncing":
+            return dashboard
+        await asyncio.sleep(0.05)
+    raise AssertionError("synchronisation sans fin")
+
+
+PROTECTED = [
+    ("GET", "/api/vehicle"),
+    ("POST", "/api/vehicle/refresh"),
+    ("POST", "/api/commands"),
+    ("GET", f"/api/commands/{uuid.uuid4()}"),
+    ("GET", "/api/stats"),
+    ("GET", "/api/trips"),
+    ("GET", "/api/history"),
+    ("GET", "/api/notifications"),
+    ("POST", "/api/notifications/push"),
+    ("POST", "/api/notifications/push/test"),
+    ("GET", "/api/settings/app"),
+    ("GET", "/api/settings/preferences"),
+    ("PATCH", "/api/settings/preferences"),
+    ("GET", "/api/auth/me"),
+    ("POST", "/api/auth/password"),
+    ("PUT", "/api/demo/scenario"),
+]
+
+
+async def test_everything_is_protected(demo_settings: Settings) -> None:
+    async with running_app(demo_settings) as client:
+        for method, url in PROTECTED:
+            response = await send(client, method, url, {} if method != "GET" else None)
+            assert response.status_code == 401, f"{method} {url}"
+
+
+async def test_csrf(demo_settings: Settings) -> None:
+    async with running_app(demo_settings) as client:
+        attempts: list[dict[str, str]] = [
+            {},
+            {"Origin": "http://localhost:8080"},
+            {"X-MGC-Request": "1", "Origin": "https://evil.test"},
+            {"X-MGC-Request": "1", "Sec-Fetch-Site": "cross-site"},
+        ]
+        for headers in attempts:
+            response = await client.post("/api/auth/demo", headers=headers)
+            assert response.status_code == 403
+        assert (await send(client, "POST", "/api/auth/demo")).status_code == 200
+
+
+async def test_demo_journey(demo_settings: Settings) -> None:
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        dashboard = (await client.get("/api/vehicle")).json()
+        assert dashboard["connection"]["status"] == "online"
+        assert dashboard["vehicle"]["name"] == "MG3 Hybrid+"
+        assert dashboard["vehicle"]["values"]["locked"] is True
+
+        stats = (await client.get("/api/stats?range=90d")).json()
+        assert stats["trip_count"] > 50
+        assert 3.5 < stats["consumption"]["value"] < 6.5
+        assert stats["distance_km"] == pytest.approx(
+            sum(b["distance_km"] for b in stats["distance"]), abs=1
+        )
+
+        page = (await client.get("/api/history?limit=10")).json()
+        older = (await client.get("/api/history", params={"before": page[-1]["at"]})).json()
+        assert older
+        assert not {e["id"] for e in page} & {e["id"] for e in older}
+
+        unconfirmed = await send(
+            client, "POST", "/api/commands", {"type": "unlock", "idempotency_key": "cle-de-test"}
+        )
+        assert unconfirmed.json()["error"]["code"] == "confirmation_required"
+
+        command = await run_command(client, "unlock")
+        assert command["status"] == "confirmed"
+        assert (await client.get("/api/vehicle")).json()["vehicle"]["values"]["locked"] is False
+
+        assert (await send(client, "POST", "/api/auth/logout")).status_code == 204
+        assert (await client.get("/api/vehicle")).status_code == 401
+
+
+async def test_demo_has_no_saic_routes(demo_settings: Settings) -> None:
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        assert (await client.get("/api/settings/saic")).status_code == 404
+
+
+async def test_demo_scenarios(demo_settings: Settings) -> None:
+    expected = {
+        "unreachable": "unavailable",
+        "server_error": "error",
+        "stale": "stale",
+        "paused": "paused",
+        "open": "online",
+        "normal": "online",
+    }
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        for scenario, status in expected.items():
+            await send(client, "PUT", "/api/demo/scenario", {"scenario": scenario})
+            connection = (await client.get("/api/vehicle")).json()["connection"]
+            assert connection["status"] == status, scenario
+        await send(client, "PUT", "/api/demo/scenario", {"scenario": "command_fails"})
+        failed = await run_command(client, "lock")
+        assert failed["status"] == "failed"
+        notifications = (await client.get("/api/notifications")).json()
+        assert notifications["items"][0]["type"] == "command_failed"
+
+
+async def test_same_key_sends_once_and_parallel_is_refused(demo_settings: Settings) -> None:
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        body = {"type": "lock", "idempotency_key": "cle-identique"}
+        first, second = await asyncio.gather(
+            send(client, "POST", "/api/commands", body),
+            send(client, "POST", "/api/commands", body),
+        )
+        assert first.json()["id"] == second.json()["id"]
+        other = await send(
+            client, "POST", "/api/commands", {"type": "lock", "idempotency_key": "autre-cle"}
+        )
+        assert other.status_code == 409
+
+
+async def test_incomplete_command_is_refused(demo_settings: Settings) -> None:
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        for body in (
+            {"type": "climate_start", "confirmed": True, "idempotency_key": "incomplete-1"},
+            {"type": "seat_heat", "params": {"left": True}, "idempotency_key": "incomplete-2"},
+        ):
+            response = await send(client, "POST", "/api/commands", body)
+            assert response.json()["error"]["code"] == "invalid_input"
+
+
+# Mode réel, contre la passerelle simulée
+
+
+async def login_live(client: httpx.AsyncClient, settings: Settings) -> None:
+    await create_owner(settings)
+    response = await send(
+        client, "POST", "/api/auth/login", {"email": OWNER, "password": OWNER_PASSWORD}
+    )
+    assert response.status_code == 200, response.text
+
+
+async def create_owner(settings: Settings) -> None:
+    original = config.get_settings
+    import mgc.cli
+
+    mgc.cli.get_settings = lambda: settings  # type: ignore[assignment]
+    try:
+        await _create_user(OWNER, OWNER_PASSWORD)
+    finally:
+        mgc.cli.get_settings = original
+
+
+async def connect_account(client: httpx.AsyncClient) -> dict[str, Any]:
+    response = await send(
+        client, "PUT", "/api/settings/saic", {"username": USERNAME, "password": PASSWORD}
+    )
+    assert response.status_code == 200, response.text
+    return await wait_until_synced(client)
+
+
+async def test_live_login(live_settings: Settings) -> None:
+    async with running_app(live_settings) as client:
+        assert (await client.get("/api/auth/status")).json() == {"mode": "live", "has_user": False}
+        assert (await send(client, "POST", "/api/auth/demo")).status_code == 404
+        await login_live(client, live_settings)
+        assert (await client.get("/api/vehicle")).json()["connection"]["status"] == "not_configured"
+        cookie = client.cookies.jar
+        assert all(c.has_nonstandard_attr("HttpOnly") for c in cookie)
+
+
+async def test_brute_force_is_slowed(live_settings: Settings) -> None:
+    async with running_app(live_settings) as client:
+        await create_owner(live_settings)
+        body = {"email": OWNER, "password": "mauvais-mot-de-passe"}
+        codes = [
+            (await send(client, "POST", "/api/auth/login", body)).status_code for _ in range(7)
+        ]
+        assert codes[:5] == [401] * 5
+        assert codes[5:] == [429] * 2
+
+
+async def test_live_journey(
+    live_settings: Settings, gateway: FakeGateway, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        dashboard = await connect_account(client)
+        values = dashboard["vehicle"]["values"]
+        assert dashboard["connection"]["status"] == "online"
+        assert values["fuel_pct"] == 76
+        assert values["fuel_range_km"] == 643.0
+        assert "bonnet" not in values
+        assert dashboard["vehicle"]["vin_suffix"] == VIN[-6:]
+
+        account = (await client.get("/api/settings/saic")).json()
+        assert account["username"] == "co•••@example.com"
+        assert PASSWORD not in str(account)
+
+        command = await run_command(client, "unlock")
+        assert command["status"] == "confirmed"
+        assert command["accepted_at"] is not None
+        assert gateway.commands[-1]["type"] == "2"
+
+        async with services_of(client).engine.connect() as connection:
+            for table in ("saic_account", "vehicles", "snapshots", "commands", "user_sessions"):
+                content = str((await connection.execute(text(f"SELECT * FROM {table}"))).all())
+                for secret in (PASSWORD, USERNAME, VIN, OWNER_PASSWORD, "jeton-secret"):
+                    assert secret not in content, f"{secret} en clair dans {table}"
+
+    logs = capsys.readouterr().out
+    assert "started" in logs
+    for secret in (PASSWORD, USERNAME, VIN, OWNER, OWNER_PASSWORD, "jeton-secret", "44.8412"):
+        assert secret not in logs
+
+
+async def test_wrong_saic_password_is_not_saved(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        response = await send(
+            client, "PUT", "/api/settings/saic", {"username": USERNAME, "password": "mauvais"}
+        )
+        assert response.status_code == 422
+        assert (await client.get("/api/settings/saic")).json()["configured"] is False
+
+
+async def test_ignored_command_is_not_called_a_success(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    """MG répond « succès » mais la voiture ne bouge pas : surtout ne pas confirmer."""
+    async with running_app(live_settings) as client:
+        services_of(client).commands._verify_delays = (0.0, 0.0)
+        await login_live(client, live_settings)
+        await connect_account(client)
+        gateway.ignore_commands = True
+        command = await run_command(client, "unlock")
+        assert command["status"] == "unconfirmed"
+        assert len(gateway.commands) == 1, "jamais de second envoi"
+
+
+async def test_refused_command_fails(live_settings: Settings, gateway: FakeGateway) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        gateway.refuse_code = 8
+        gateway.refuse_message = "The vehicle is not locked"
+        command = await run_command(client, "climate_start", mode="fan")
+        assert command["status"] == "failed"
+        assert "verrouillée" in command["detail"]
+
+
+async def test_find_car_is_received_not_confirmed(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        command = await run_command(client, "find_car", horn=False)
+        assert command["status"] == "received"
+
+
+async def test_partial_cache_keeps_known_doors(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    """Le cache ignore les portes : leur dernier état connu reste, avec sa date."""
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        before = await connect_account(client)
+        gateway.status["mileage"] += 124
+        gateway.status["fuelLevelPrc"] = 74
+        gateway.status_time += 1
+        await asyncio.sleep(1.1)
+        await services_of(client).vehicles.sync(live=False, user_initiated=False)
+        after = (await client.get("/api/vehicle")).json()["vehicle"]
+        assert after["values"]["odometer_km"] == 2179.4
+        assert after["values"]["door_driver"] is False
+        assert after["doors_observed_at"] == before["vehicle"]["doors_observed_at"]
+        trips = (await client.get("/api/trips")).json()
+        assert [t["distance_km"] for t in trips] == [12.4]
+        assert trips[0]["consumption"] is None
+
+
+async def test_restart_keeps_account_and_closes_pending_commands(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        async with services_of(client).sessions() as db:
+            vehicle = await services_of(client).vehicles.require_vehicle(db)
+            user_id = await db.scalar(text("SELECT id FROM users"))
+            db.add(
+                Command(
+                    vehicle_id=vehicle.id,
+                    user_id=user_id,
+                    idempotency_key="interrompue",
+                    type="unlock",
+                    status="sent",
+                )
+            )
+            await db.commit()
+
+    async with running_app(live_settings) as client:
+        services = services_of(client)
+        assert services.vehicles.provider is not None
+        async with services.sessions() as db:
+            row = await db.scalar(select(Command).where(Command.idempotency_key == "interrompue"))
+            assert row is not None
+            assert row.status == "unconfirmed"
+
+
+async def test_unlocked_car_raises_one_alert(live_settings: Settings, gateway: FakeGateway) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        gateway.status["lockStatus"] = 0
+        await connect_account(client)
+        vehicles = services_of(client).vehicles
+        real_clock = vehicles._clock
+        from datetime import timedelta
+
+        vehicles._clock = lambda: real_clock() + timedelta(minutes=18)
+        for _ in range(3):
+            await vehicles.tick()
+        items = (await client.get("/api/notifications")).json()["items"]
+        assert [i["type"] for i in items] == ["unlocked"]
+
+
+async def test_daily_wake_spares_a_weak_battery(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        vehicles = services_of(client).vehicles
+        async with services_of(client).sessions() as db:
+            vehicle = await vehicles.require_vehicle(db)
+            assert vehicles._should_wake(vehicle) is False, "déjà réveillée aujourd'hui"
+            vehicle.last_live_at = None
+            vehicles._last_wake_attempt = None
+            assert vehicles._should_wake(vehicle) is True
+            vehicle.state = {**vehicle.state, "aux_battery_v": {"v": 12.0, "at": "x"}}
+            assert vehicles._should_wake(vehicle) is False
