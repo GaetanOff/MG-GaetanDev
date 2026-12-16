@@ -64,7 +64,8 @@ export function Shell({ user }: { user: User }) {
       )}
       <main
         id="contenu"
-        className="page-x mx-auto max-w-5xl pb-[calc(var(--nav-height)+var(--safe-bottom)+2.5rem)] lg:px-12 lg:pb-16"
+        tabIndex={-1}
+        className="page-x mx-auto max-w-5xl outline-none pb-[calc(var(--nav-height)+var(--safe-bottom)+2.5rem)] lg:px-12 lg:pb-16"
       >
         <Suspense fallback={<Skeleton className="mt-10 h-64" />}>
           <Outlet />

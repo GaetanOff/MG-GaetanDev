@@ -170,3 +170,12 @@ test('deux touchers dans la même fraction de seconde n’envoient qu’une comm
   expect(posts.filter((url) => url.endsWith('/api/commands'))).toHaveLength(1)
   await expect(page.getByText(/non envoyée/)).toHaveCount(0)
 })
+
+test('le dialogue s’ouvre sur « Annuler » et rend le focus au bouton', async ({ page }) => {
+  const opener = page.getByRole('button', { name: 'Déverrouiller' })
+  await opener.click()
+  await expect(page.getByRole('button', { name: 'Annuler' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(opener).toBeFocused()
+})
