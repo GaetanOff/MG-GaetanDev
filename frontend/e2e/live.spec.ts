@@ -62,3 +62,20 @@ test('du premier accès à la première commande', async ({ page }) => {
   await expect(page.getByText('La voiture est déverrouillée.')).toBeVisible()
   await expect(page.getByText('Déverrouillée', { exact: true })).toBeVisible()
 })
+
+test('une fois le compte MG retiré, l’ancien état est signalé et rien n’est commandable', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.getByLabel('Adresse e-mail').fill('proprietaire@example.com')
+  await page.getByLabel('Mot de passe').fill('un-mot-de-passe-solide')
+  await page.getByRole('button', { name: 'Se connecter' }).click()
+  await expect(page.getByRole('heading', { name: 'MG3 Hybrid+' })).toBeVisible()
+  await page.getByRole('link', { name: 'Réglages' }).first().click()
+  await expect(page.getByText('Cet appareil', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Retirer le compte' }).click()
+  await expect(page.getByRole('button', { name: 'Relier le compte' })).toBeVisible()
+  await page.getByRole('link', { name: 'Voiture', exact: true }).click()
+  await expect(page.getByText(/ces données ne sont plus mises à jour/)).toBeVisible()
+  await expect(page.getByRole('button', { name: /errouiller/ })).toBeDisabled()
+})

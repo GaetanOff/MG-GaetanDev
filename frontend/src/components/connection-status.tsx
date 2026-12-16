@@ -56,6 +56,8 @@ export function connectionNotice({
       return `La voiture n'a rien transmis récemment.${since} Actualisez pour la réveiller.`
     case 'paused':
       return `${message ?? 'La synchronisation est en pause.'}${paused_until ? ` Reprise vers ${formatTime(paused_until)}.` : ''}`
+    case 'not_configured':
+      return `Aucun compte MG n'est relié : ces données ne sont plus mises à jour.${since}`
     default:
       return null
   }

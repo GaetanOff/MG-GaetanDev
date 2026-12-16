@@ -36,7 +36,12 @@ function DashboardView({ dashboard: { connection, vehicle } }: { dashboard: Dash
 
   const notice = connectionNotice(connection)
   const { locked, climate } = vehicle.values
-  const dimmed = lost || connection.status === 'unavailable' || connection.status === 'error'
+  const unlinked = connection.status === 'not_configured'
+  const dimmed =
+    lost ||
+    unlinked ||
+    connection.status === 'unavailable' ||
+    connection.status === 'error'
 
   return (
     <>
@@ -69,7 +74,7 @@ function DashboardView({ dashboard: { connection, vehicle } }: { dashboard: Dash
       <div className="mt-3 lg:mt-0">
         <Range vehicle={vehicle} />
       </div>
-      <QuickActions vehicle={vehicle} />
+      <QuickActions vehicle={vehicle} unavailable={unlinked} />
       <Details vehicle={vehicle} />
     </>
   )
@@ -86,7 +91,7 @@ function Range({ vehicle }: { vehicle: Vehicle }) {
   )
 }
 
-function QuickActions({ vehicle }: { vehicle: Vehicle }) {
+function QuickActions({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boolean }) {
   const { run, busy, sheet } = useConfirmedCommand()
   const locked = vehicle.values.locked ?? false
   const className =
@@ -97,7 +102,7 @@ function QuickActions({ vehicle }: { vehicle: Vehicle }) {
         <button
           type="button"
           className={className}
-          disabled={busy}
+          disabled={busy || unavailable}
           onClick={() => run({ type: locked ? 'unlock' : 'lock' })}
         >
           {locked ? <LockOpen className="size-5.5" aria-hidden /> : <Lock className="size-5.5" aria-hidden />}
