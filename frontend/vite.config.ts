@@ -55,5 +55,6 @@ export default defineConfig({
   server: { port: 5173, proxy: { '/api': { target: api } } },
   preview: { port: 4173, proxy: { '/api': { target: api } } },
   build: { target: 'es2022', chunkSizeWarningLimit: 1200 },
-  test: { environment: 'jsdom', include: ['src/**/*.test.{ts,tsx}'] },
+  // À l'ouest de Greenwich, pour attraper les dates lues en UTC.
+  test: { environment: 'jsdom', env: { TZ: 'America/New_York' }, include: ['src/**/*.test.{ts,tsx}'] },
 })
