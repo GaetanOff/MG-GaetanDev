@@ -12,7 +12,7 @@ import { VehicleStage } from '@/components/vehicle/vehicle-stage'
 import type { ClimateState, Dashboard, Vehicle } from '@/lib/api'
 import { useCommandCenter } from '@/lib/command-center'
 import { formatAgo, formatInt, formatMoment, formatTenth } from '@/lib/format'
-import { useServerLink } from '@/lib/freshness'
+import { useNow, useServerLink } from '@/lib/freshness'
 import { useAppConfig, useDashboard, usePreferences } from '@/lib/queries'
 
 const CLIMATE: Record<ClimateState, string> = {
@@ -186,6 +186,7 @@ interface OpeningsSummaryProps {
 }
 
 function OpeningsSummary({ id, vehicle, openings }: OpeningsSummaryProps) {
+  const now = useNow()
   return (
     <span className="min-w-0">
       <span id={id} className={clsx('block', openings.open && 'text-warn')}>
@@ -193,7 +194,7 @@ function OpeningsSummary({ id, vehicle, openings }: OpeningsSummaryProps) {
       </span>
       {vehicle.doors_observed_at && (
         <span className="mt-0.5 block text-sm text-muted">
-          Relevé {formatAgo(vehicle.doors_observed_at)}
+          Relevé {formatAgo(vehicle.doors_observed_at, now)}
         </span>
       )}
     </span>

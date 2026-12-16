@@ -79,3 +79,16 @@ for (const [name, answer] of [
     await expect(status).toContainText('Connectée')
   })
 }
+
+test('l’ancienneté avance même si le serveur répond toujours la même chose', async ({ page }) => {
+  const frozen = await (await page.request.get('/api/vehicle')).text()
+  await page.clock.install()
+  await page.route('**/api/vehicle', (route) =>
+    route.fulfill({ contentType: 'application/json', body: frozen }),
+  )
+  await page.reload()
+  const status = page.getByRole('banner').getByRole('status')
+  await expect(status).toContainText("à l'instant")
+  for (let minute = 0; minute < 12; minute += 1) await page.clock.runFor(60_000)
+  await expect(status).toContainText(/il y a 1\d min/)
+})
