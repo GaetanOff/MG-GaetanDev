@@ -13,7 +13,7 @@ services:
       # Une base par mode : la démo ne touche jamais à vos données.
       DATABASE_URL: postgresql+asyncpg://mgc_app:${POSTGRES_PASSWORD:-}@db:5432/mgc_${APP_MODE:-demo}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
-      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,172.16.0.0/12}
       MASTER_KEY: ${MASTER_KEY:-}
       TIMEZONE: ${TIMEZONE:-Europe/Paris}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
