@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Sheet } from '@/components/ui/sheet'
+import type { CommandParams, VehicleValues } from '@/lib/api'
 import { useCommandCenter } from '@/lib/command-center'
-import { type CommandRequest, usePreferences } from '@/lib/queries'
+import { type CommandRequest, useDashboard, usePreferences } from '@/lib/queries'
 
-interface Prompt {
+export interface Prompt {
   title: string
   description: string
   action: string
@@ -13,12 +14,48 @@ interface Prompt {
 const GARAGE_WARNING =
   "Le moteur peut démarrer : n'utilisez jamais cette commande dans un garage fermé."
 
-function promptFor({ type, params }: CommandRequest, fanFirst: boolean): Prompt | null {
+type Seats = Pick<VehicleValues, 'seat_heat_left' | 'seat_heat_right'>
+
+/** Une commande règle les deux sièges : seul un siège qui s'allume demande confirmation. */
+export function seatPrompt({ left, right }: CommandParams, now: Seats): Prompt | null {
+  const driver = !!left && !now.seat_heat_left
+  const passenger = !!right && !now.seat_heat_right
+  if (!driver && !passenger) return null
+  if (driver && passenger) {
+    return {
+      title: 'Chauffer les deux sièges ?',
+      description: 'Les sièges conducteur et passager vont chauffer.',
+      action: 'Chauffer les sièges',
+    }
+  }
+  const [seat, other, otherOn] = driver
+    ? ['conducteur', 'passager', right]
+    : ['passager', 'conducteur', left]
+  return {
+    title: `Chauffer le siège ${seat} ?`,
+    description: `Le siège ${other} ${otherOn ? 'continue de chauffer' : 'reste éteint'}.`,
+    action: 'Chauffer le siège',
+  }
+}
+
+function promptFor(
+  { type, params }: CommandRequest,
+  fanFirst: boolean,
+  seats: Seats,
+): Prompt | null {
+  if (type === 'seat_heat') return seatPrompt(params ?? {}, seats)
   if (type === 'unlock') {
     return {
       title: 'Déverrouiller la voiture ?',
       description: "N'importe qui pourra l'ouvrir. Assurez-vous d'être à proximité.",
       action: 'Déverrouiller',
+    }
+  }
+  if (type === 'climate_stop') {
+    return {
+      title: 'Arrêter la climatisation ?',
+      description: "Le chauffage, le froid ou la ventilation s'arrêtera dans la voiture.",
+      action: 'Arrêter',
     }
   }
   if (type === 'climate_start') {
@@ -55,16 +92,20 @@ function promptFor({ type, params }: CommandRequest, fanFirst: boolean): Prompt 
 export function useConfirmedCommand() {
   const { send, busy } = useCommandCenter()
   const { data: preferences } = usePreferences()
+  const { data: dashboard } = useDashboard()
+  const [prompt, setPrompt] = useState<Prompt | null>(null)
   const [pending, setPending] = useState<CommandRequest | null>(null)
   const [open, setOpen] = useState(false)
   const fanFirst = preferences?.fan_before_climate ?? false
-  const prompt = pending && promptFor(pending, fanFirst)
 
   const run = (request: CommandRequest) => {
-    if (!promptFor(request, fanFirst)) {
+    // Figé à l'ouverture : un relevé qui arrive entre-temps ne change pas la question posée.
+    const question = promptFor(request, fanFirst, dashboard?.vehicle?.values ?? {})
+    if (!question) {
       void send(request)
       return
     }
+    setPrompt(question)
     setPending(request)
     setOpen(true)
   }

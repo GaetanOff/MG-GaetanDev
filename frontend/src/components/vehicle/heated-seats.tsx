@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import type { CSSProperties } from 'react'
+import { type CSSProperties, useEffect, useRef } from 'react'
 import { StatusBadge } from '@/components/status-badge'
 import { type VehicleValues, isCommandActive } from '@/lib/api'
 import { useCommandCenter } from '@/lib/command-center'
@@ -100,20 +100,28 @@ interface SeatProps {
 
 function Seat({ name, label, on, pending, disabled, onChange }: SeatProps) {
   const lit = on ?? false
+  const button = useRef<HTMLButtonElement>(null)
+  const pressed = useRef(false)
+  // Le suivi de commande s'affiche en bas du téléphone : le siège touché doit rester visible.
+  useEffect(() => {
+    if (!pending || !pressed.current) return
+    pressed.current = false
+    button.current?.scrollIntoView({
+      block: 'nearest',
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    })
+  }, [pending])
   return (
     <button
+      ref={button}
       type="button"
       role="switch"
       aria-checked={lit}
       aria-label={label}
       aria-busy={pending || undefined}
       disabled={disabled}
-      onClick={(event) => {
-        // Le suivi de commande s'affiche en bas du téléphone : le siège doit rester visible.
-        event.currentTarget.scrollIntoView({
-          block: 'nearest',
-          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-        })
+      onClick={() => {
+        pressed.current = true
         onChange(!lit)
       }}
       style={{ '--teinte': HEAT } as CSSProperties}

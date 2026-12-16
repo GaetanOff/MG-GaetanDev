@@ -99,6 +99,8 @@ test('le chauffage prévient du risque en garage fermé', async ({ page }) => {
   await expect(page.locator('[data-climate=heat]')).toBeVisible()
   await page.getByRole('link', { name: 'Commandes' }).first().click()
   await page.getByRole('button', { name: 'Arrêter' }).click()
+  const stop = page.getByRole('dialog', { name: 'Arrêter la climatisation ?' })
+  await stop.getByRole('button', { name: 'Arrêter' }).click()
   await expect(page.getByText('La climatisation est arrêtée.')).toBeVisible()
 })
 
@@ -108,6 +110,9 @@ test('un siège chauffe quand la voiture l’a confirmé, et l’accueil le sign
   const passenger = page.getByRole('switch', { name: 'Siège passager chauffant' })
   await expect(driver).not.toBeChecked()
   await driver.click()
+  const dialog = page.getByRole('dialog', { name: 'Chauffer le siège conducteur ?' })
+  await expect(dialog).toContainText('Le siège passager reste éteint.')
+  await dialog.getByRole('button', { name: 'Chauffer le siège' }).click()
   // Envoyé n'est pas allumé.
   await expect(driver).toContainText('Allumage…')
   await expect(driver).not.toBeChecked()
@@ -117,7 +122,9 @@ test('un siège chauffe quand la voiture l’a confirmé, et l’accueil le sign
   await page.getByRole('link', { name: 'Voiture' }).first().click()
   await expect(page.getByText('Siège conducteur chauffant')).toBeVisible()
   await page.getByRole('link', { name: 'Commandes' }).first().click()
+  // Éteindre ne demande rien.
   await driver.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(driver).not.toBeChecked()
 })
 

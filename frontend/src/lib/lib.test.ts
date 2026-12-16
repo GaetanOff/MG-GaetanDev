@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { niceTicks } from '@/components/charts'
+import { seatPrompt } from '@/components/command-confirm'
 import { connectionNotice } from '@/components/connection-status'
 import { describeOpenings } from '@/components/vehicle/body-map'
 import { describeHeatedSeats } from '@/components/vehicle/heated-seats'
@@ -63,6 +64,21 @@ describe('sièges chauffants', () => {
     expect(describeHeatedSeats({ seat_heat_right: true })).toBe('Siège passager')
     expect(describeHeatedSeats({ seat_heat_left: false, seat_heat_right: false })).toBeNull()
     expect(describeHeatedSeats({})).toBeNull()
+  })
+
+  it('demande confirmation pour allumer, jamais pour éteindre', () => {
+    const both = { seat_heat_left: true, seat_heat_right: true }
+    const driver = { seat_heat_left: true, seat_heat_right: false }
+    expect(seatPrompt({ left: true, right: false }, {})).toMatchObject({
+      title: 'Chauffer le siège conducteur ?',
+      description: 'Le siège passager reste éteint.',
+    })
+    expect(seatPrompt({ left: true, right: true }, driver)).toMatchObject({
+      title: 'Chauffer le siège passager ?',
+      description: 'Le siège conducteur continue de chauffer.',
+    })
+    expect(seatPrompt({ left: true, right: false }, both)).toBeNull()
+    expect(seatPrompt({ left: false, right: false }, driver)).toBeNull()
   })
 })
 
