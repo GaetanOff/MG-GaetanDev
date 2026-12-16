@@ -300,6 +300,20 @@ async def test_fan_and_defrost_are_single_commands(
     assert [c["params"][19] for c in gateway.commands] == [1, 5]
 
 
+async def test_logs_say_what_was_asked_and_why_it_failed(
+    gateway: FakeGateway, provider: SaicVehicleProvider, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO", logger="mgc")
+    await provider.identify()
+    gateway.refuse_code = 8
+    seats = VehicleCommand(type=CommandType.SEAT_HEAT, params=CommandParams(left=True, right=True))
+    with pytest.raises(CommandRejected):
+        await provider.execute(seats, ignore)
+    fields = {record.getMessage(): vars(record) for record in caplog.records}
+    assert fields["command_sending"]["params"] == {"left": True, "right": True}
+    assert "check the vehicle status" in fields["saic_call_failed"]["reason"]
+
+
 async def test_both_seats_travel_in_one_request(
     gateway: FakeGateway, provider: SaicVehicleProvider
 ) -> None:

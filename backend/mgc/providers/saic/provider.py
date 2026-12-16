@@ -137,6 +137,13 @@ class SaicVehicleProvider(VehicleProvider):
 
     async def execute(self, command: VehicleCommand, on_accepted: ProgressCallback) -> CommandReply:
         vin = await self._require_vin(user_initiated=True)
+        logger.info(
+            "command_sending",
+            extra={
+                "command": command.type,
+                "params": command.params.model_dump(mode="json", exclude_none=True),
+            },
+        )
         self._session.listener.on_control_accepted = on_accepted
         try:
             if self._needs_fan_first(command):
