@@ -38,9 +38,12 @@ export const formatDayMonth = (iso: string) => dayMonth.format(new Date(iso))
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())
 
+const calendarDays = (from: Date, to: Date) =>
+  Math.round((startOfDay(to).getTime() - startOfDay(from).getTime()) / 86_400_000)
+
 export function formatDay(iso: string, now = new Date()): string {
   const date = new Date(iso)
-  const days = Math.round((startOfDay(now).getTime() - startOfDay(date).getTime()) / 86_400_000)
+  const days = calendarDays(date, now)
   if (days === 0) return "Aujourd'hui"
   if (days === 1) return 'Hier'
   const label = weekday.format(date)
@@ -53,7 +56,7 @@ export function formatAgo(iso: string, now = Date.now()): string {
   if (minutes < 60) return `il y a ${minutes} min`
   const hours = Math.floor(minutes / 60)
   if (hours < 24) return `il y a ${hours} h`
-  const days = Math.floor(hours / 24)
+  const days = calendarDays(new Date(iso), new Date(now))
   return days === 1 ? 'hier' : `il y a ${days} jours`
 }
 

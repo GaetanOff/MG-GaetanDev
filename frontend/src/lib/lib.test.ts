@@ -31,6 +31,8 @@ describe('dates', () => {
     expect(formatAgo('2026-12-16T17:59:40', now.getTime())).toBe("à l'instant")
     expect(formatAgo('2026-12-16T16:01:00', now.getTime())).toBe('il y a 1 h')
     expect(formatAgo('2026-12-13T18:00:00', now.getTime())).toBe('il y a 3 jours')
+    expect(formatAgo('2026-12-15T17:00:00', now.getTime())).toBe('hier')
+    expect(formatAgo('2026-12-14T20:00:00', now.getTime())).toBe('il y a 2 jours')
   })
 
   it('garde le dixième pour les petites distances', () => {
