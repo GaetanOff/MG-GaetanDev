@@ -45,6 +45,17 @@ export function SettingsPage({ user }: { user: User }) {
           <AccountSection user={user} />
         </div>
       </div>
+      <p className="mt-10 text-center text-sm text-muted">
+        Développé par{' '}
+        <a
+          href="https://gaetandev.fr/"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-block py-2 font-medium text-text underline decoration-muted/50 underline-offset-4 transition-colors hover:decoration-text"
+        >
+          Gaëtan FAUCHER
+        </a>
+      </p>
     </>
   )
 }
