@@ -770,3 +770,33 @@ async def test_stopping_waits_for_the_command(demo_settings: Settings) -> None:
                 select(Command.status).where(Command.idempotency_key == "avant-arret")
             )
         assert row == "confirmed"
+
+
+async def test_unstorable_text_is_refused_cleanly(live_settings: Settings) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        wrong = b'"a\\u0000b@example.com"'
+        half = b'"motdepasse\\ud800long"'
+        for url, body in (
+            ("/api/auth/login", b'{"email":' + wrong + b',"password":"x"}'),
+            ("/api/auth/login", b'{"email":"a@example.com","password":' + half + b"}"),
+            ("/api/auth/password", b'{"current_password":' + half + b',"new_password":"x"}'),
+        ):
+            headers = {**WRITE_HEADERS, "Content-Type": "application/json"}
+            response = await client.post(url, content=body, headers=headers)
+            assert response.status_code == 422, (url, response.text)
+        assert (await client.get("/api/commands/by-key/a%00bcdefgh")).status_code == 422
+
+
+async def test_crash_keeps_security_headers(
+    demo_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        monkeypatch.setattr(services_of(client).vehicles, "connection", None)
+        transport = httpx.ASGITransport(app=client.app, raise_app_exceptions=False)  # type: ignore[attr-defined]
+        async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as raw:
+            response = await raw.get("/api/vehicle", cookies=dict(client.cookies))
+        assert response.status_code == 500
+        assert response.headers["cache-control"] == "no-store"
+        assert "default-src 'self'" in response.headers["content-security-policy"]

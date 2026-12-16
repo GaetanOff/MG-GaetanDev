@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, select, update
 from mgc.auth.deps import CurrentAuth, CurrentUser, require_user
 from mgc.core.db import Db, utcnow
 from mgc.core.errors import AppError, ServiceUnavailable
+from mgc.core.text import CleanText
 from mgc.notifications.models import Event, PushSubscription
 from mgc.notifications.service import is_allowed_push_endpoint
 from mgc.services import AppServices
@@ -36,17 +37,17 @@ class NotificationsOut(BaseModel):
 
 
 class PushKeys(BaseModel):
-    p256dh: Annotated[str, Field(min_length=40, max_length=255)]
-    auth: Annotated[str, Field(min_length=10, max_length=255)]
+    p256dh: Annotated[CleanText, Field(min_length=40, max_length=255)]
+    auth: Annotated[CleanText, Field(min_length=10, max_length=255)]
 
 
 class PushSubscriptionIn(BaseModel):
-    endpoint: Annotated[str, Field(max_length=1024)]
+    endpoint: Annotated[CleanText, Field(max_length=1024)]
     keys: PushKeys
 
 
 class PushUnsubscribeIn(BaseModel):
-    endpoint: Annotated[str, Field(max_length=1024)]
+    endpoint: Annotated[CleanText, Field(max_length=1024)]
 
 
 class PushTestOut(BaseModel):

@@ -16,13 +16,16 @@ from mgc.vehicle.domain import CommandParams, CommandType, VehicleCommand
 router = APIRouter(prefix="/api/commands", tags=["commandes"], dependencies=[Depends(require_user)])
 
 
+Key = Annotated[str, Field(min_length=8, max_length=64, pattern=r"^[\w-]+$")]
+
+
 class CommandIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type: CommandType
     params: CommandParams = CommandParams()
     confirmed: bool = False
-    idempotency_key: Annotated[str, Field(min_length=8, max_length=64, pattern=r"^[\w-]+$")]
+    idempotency_key: Key
 
 
 class CommandOut(BaseModel):
@@ -57,7 +60,7 @@ async def submit_command(
 
 
 @router.get("/by-key/{key}")
-async def find_command(key: str, user: CurrentUser, services: AppServices, db: Db) -> CommandOut:
+async def find_command(key: Key, user: CurrentUser, services: AppServices, db: Db) -> CommandOut:
     """Retrouve une commande dont la réponse s'est perdue. 404 : elle n'est jamais arrivée."""
     command = await services.commands.find(db, user.id, key)
     if command is None:

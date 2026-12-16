@@ -5,12 +5,13 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mgc.auth.deps import CurrentUser, require_user
 from mgc.core.crypto import SecretDecryptionError
 from mgc.core.db import Db
 from mgc.core.errors import AppError, ServiceUnavailable
+from mgc.core.text import CleanSecret, CleanText
 from mgc.providers.base import ProviderError, SessionState, VehicleProvider
 from mgc.services import AppServices
 from mgc.settings.models import SaicAccount
@@ -86,8 +87,8 @@ async def _call_provider(
 class SaicAccountIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    username: Annotated[str, Field(min_length=3, max_length=254)]
-    password: Annotated[SecretStr, Field(min_length=1, max_length=128)]
+    username: Annotated[CleanText, Field(min_length=3, max_length=254)]
+    password: Annotated[CleanSecret, Field(min_length=1, max_length=128)]
     phone_country_code: Annotated[str | None, Field(pattern=r"^\d{1,4}$")] = None
 
     @model_validator(mode="after")

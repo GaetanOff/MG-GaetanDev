@@ -17,7 +17,7 @@ from mgc.commands.routes import router as commands_router
 from mgc.core.config import AppMode, Settings, get_settings
 from mgc.core.errors import install_error_handlers
 from mgc.core.logging import configure_logging
-from mgc.core.web import install_web
+from mgc.core.web import install_web, security_headers
 from mgc.history.routes import router as history_router
 from mgc.notifications.routes import router as notifications_router
 from mgc.services import AppServices, Services
@@ -48,7 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="MG Companion", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
     )
-    install_error_handlers(app)
+    install_error_handlers(app, security_headers(settings))
     app.add_middleware(CsrfMiddleware)
 
     @app.api_route("/api/health", methods=["GET", "HEAD"], tags=["système"])

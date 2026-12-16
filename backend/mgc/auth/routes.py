@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 
 from mgc.auth.deps import (
@@ -29,13 +29,14 @@ from mgc.auth.service import (
 from mgc.core.config import AppMode
 from mgc.core.db import Db, utcnow
 from mgc.core.errors import NotFound
+from mgc.core.text import CleanSecret, CleanText
 from mgc.notifications.models import PushSubscription
 from mgc.services import AppServices
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 demo_router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-Password = Annotated[SecretStr, Field(min_length=1, max_length=256)]
+Password = Annotated[CleanSecret, Field(min_length=1, max_length=256)]
 
 
 class TurnstileIn(BaseModel):
@@ -45,7 +46,7 @@ class TurnstileIn(BaseModel):
 
 
 class LoginIn(TurnstileIn):
-    email: Annotated[str, Field(min_length=3, max_length=254)]
+    email: Annotated[CleanText, Field(min_length=3, max_length=254)]
     password: Password
 
 

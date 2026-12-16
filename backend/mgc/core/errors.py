@@ -7,6 +7,7 @@ dans les journaux.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -78,7 +79,7 @@ def _payload(code: str, message: str) -> dict[str, Any]:
     return {"error": {"code": code, "message": message}}
 
 
-def install_error_handlers(app: FastAPI) -> None:
+def install_error_handlers(app: FastAPI, headers: Mapping[str, str]) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
         return JSONResponse(
@@ -107,5 +108,8 @@ def install_error_handlers(app: FastAPI) -> None:
     async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
         logger.error("unhandled_error", exc_info=exc, extra={"path": request.url.path})
         return JSONResponse(
-            _payload("internal_error", "Une erreur inattendue est survenue."), status_code=500
+            _payload("internal_error", "Une erreur inattendue est survenue."),
+            status_code=500,
+            # Cette réponse part sans passer par les intergiciels, qui posent les autres.
+            headers={**headers, "Cache-Control": "no-store"},
         )
