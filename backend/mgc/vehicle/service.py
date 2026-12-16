@@ -120,6 +120,7 @@ class VehicleService:
         self._started_at: datetime | None = None
         # Les équipements sont relus une fois par démarrage : leur interprétation peut évoluer.
         self._identified = False
+        self._store_lock = asyncio.Lock()
 
     # Fournisseur
 
@@ -262,7 +263,8 @@ class VehicleService:
 
     async def _store(self, status: VehicleStatus, *, live: bool) -> None:
         now = self._clock()
-        async with self._sessions() as db:
+        # Un relevé se compare au précédent : deux à la fois compteraient le même trajet deux fois.
+        async with self._store_lock, self._sessions() as db:
             vehicle = await self.require_vehicle(db)
             await ingest(db, vehicle, status, now=now, tank_l=self._settings.tank_capacity_l)
             if live:

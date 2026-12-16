@@ -484,6 +484,22 @@ async def test_repeated_odometer_becomes_the_reference(
         assert (await client.get("/api/trips")).json() == []
 
 
+async def test_simultaneous_readings_make_one_trip(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        vehicles = services_of(client).vehicles
+        assert vehicles.provider is not None
+        await asyncio.sleep(1.05)
+        gateway.status["mileage"] += 80
+        status = await vehicles.provider.read_live(user_initiated=True)
+        await asyncio.gather(*(vehicles.record_status(status) for _ in range(5)))
+        trips = (await client.get("/api/trips")).json()
+        assert [t["distance_km"] for t in trips] == [8.0]
+
+
 async def test_restart_keeps_account_and_closes_pending_commands(
     live_settings: Settings, gateway: FakeGateway
 ) -> None:
