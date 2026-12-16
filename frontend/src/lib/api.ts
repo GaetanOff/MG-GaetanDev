@@ -267,15 +267,31 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     throw new ApiError(0, 'offline', 'Votre serveur est injoignable. Vérifiez votre connexion.')
   }
   if (response.status === 204) return undefined as T
-  const payload = await response.json().catch(() => null)
+  const payload: unknown = await response.json().catch(() => undefined)
   if (!response.ok) {
+    const error = (payload as { error?: { code?: string; message?: string } } | null)?.error
     throw new ApiError(
       response.status,
-      payload?.error?.code ?? 'http_error',
-      payload?.error?.message ?? 'La demande a échoué. Réessayez.',
+      error?.code ?? 'http_error',
+      error?.message ?? 'La demande a échoué. Réessayez.',
     )
   }
+  // Une page de maintenance ou de connexion du proxy arrive en 200, mais ce n'est pas une réponse.
+  if (typeof payload !== 'object' || payload === null) throw unreadable(response.status)
   return payload as T
+}
+
+const unreadable = (status: number) =>
+  new ApiError(
+    status,
+    'bad_response',
+    'Réponse illisible. Votre serveur ou son proxy est peut-être en maintenance.',
+  )
+
+/** Vérifie la présence d'un champ indispensable avant d'afficher quoi que ce soit. */
+export function withField<T extends object>(payload: T, field: keyof T): T {
+  if (!(field in payload)) throw unreadable(200)
+  return payload
 }
 
 export const get = <T>(path: string) => request<T>('GET', path)

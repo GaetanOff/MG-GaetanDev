@@ -92,3 +92,27 @@ test('l’ancienneté avance même si le serveur répond toujours la même chose
   for (let minute = 0; minute < 12; minute += 1) await page.clock.runFor(60_000)
   await expect(status).toContainText(/il y a 1\d min/)
 })
+
+test('une page HTML à la place des données donne un message, pas un chargement sans fin', async ({
+  page,
+}) => {
+  const html = { contentType: 'text/html', body: '<html>maintenance</html>' }
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.route('**/api/auth/me', (route) => route.fulfill(html))
+  await page.reload()
+  await expect(page.getByText(/Réponse illisible/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Ouvrir la démo' })).toHaveCount(0)
+  await page.unroute('**/api/auth/me')
+
+  for (const body of [html.body, '{}', '']) {
+    await page.route('**/api/vehicle', (route) => route.fulfill({ ...html, body }))
+    await page.goto('/')
+    await expect(page.getByText(/Réponse illisible/)).toBeVisible()
+    await page.unroute('**/api/vehicle')
+  }
+  await page.route('**/api/stats**', (route) => route.fulfill({ contentType: 'application/json', body: '{}' }))
+  await page.goto('/statistiques')
+  await expect(page.getByText(/Réponse illisible/)).toBeVisible()
+  expect(errors).toEqual([])
+})

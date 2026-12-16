@@ -30,6 +30,7 @@ import {
   patch,
   post,
   put,
+  withField,
 } from '@/lib/api'
 
 const IDLE_REFRESH_MS = 60_000
@@ -71,7 +72,7 @@ export function useUser() {
     queryKey: keys.user,
     queryFn: async () => {
       try {
-        return await get<User>('/auth/me')
+        return withField(await get<User>('/auth/me'), 'email')
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return null
         throw error
@@ -84,7 +85,7 @@ export function useUser() {
 export function useDashboard() {
   return useQuery({
     queryKey: keys.dashboard,
-    queryFn: () => get<Dashboard>('/vehicle'),
+    queryFn: async () => withField(await get<Dashboard>('/vehicle'), 'connection'),
     refetchInterval: ({ state }) => {
       const data = state.data
       const busy = data?.connection.status === 'syncing' || isCommandActive(data?.active_command)
@@ -115,8 +116,16 @@ export function useSendCommand() {
   const client = useQueryClient()
   const { mutateAsync, isPending } = useMutation({
     // La clé accompagne le geste : si le réseau coupe, le renvoi ne lance pas de seconde commande.
-    mutationFn: ({ type, params = {}, key }: CommandRequest & { key: string }) =>
-      post<Command>('/commands', { type, params, confirmed: true, idempotency_key: key }),
+    mutationFn: async ({ type, params = {}, key }: CommandRequest & { key: string }) =>
+      withField(
+        await post<Command>('/commands', {
+          type,
+          params,
+          confirmed: true,
+          idempotency_key: key,
+        }),
+        'id',
+      ),
     retry: (count, error) => count < 2 && error instanceof ApiError && error.isOffline,
     retryDelay: 1_000,
     onSuccess: (command) => {
@@ -167,7 +176,7 @@ export function useCommand(id: string | null) {
 export const useStats = (range: StatsRange) =>
   useQuery({
     queryKey: ['stats', range],
-    queryFn: () => get<Stats>(`/stats?range=${range}`),
+    queryFn: async () => withField(await get<Stats>(`/stats?range=${range}`), 'trip_count'),
     placeholderData: (previous) => previous,
   })
 
@@ -195,7 +204,8 @@ export const useJournal = (kind: JournalKind | null) =>
 export const useNotifications = () =>
   useQuery({
     queryKey: keys.notifications,
-    queryFn: () => get<{ unread: number; items: Notification[] }>('/notifications'),
+    queryFn: async () =>
+      withField(await get<{ unread: number; items: Notification[] }>('/notifications'), 'items'),
     refetchInterval: IDLE_REFRESH_MS,
   })
 
