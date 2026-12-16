@@ -25,4 +25,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --start-interval=2s \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
 # Un seul processus : il détient l'unique session MG. Voir docs/02-architecture.md.
 # FORWARDED_ALLOW_IPS (lu par uvicorn) désigne les proxys dont on croit l'en-tête X-Forwarded-For.
-CMD ["sh", "-c", "mgc migrate && exec uvicorn --factory mgc.main:create_app --host 0.0.0.0 --port 8000 --workers 1 --no-server-header"]
+CMD ["sh", "-c", "mgc migrate && exec uvicorn --factory mgc.main:create_app --host 0.0.0.0 --port 8000 --workers 1 --no-server-header --limit-concurrency 200 --timeout-keep-alive 10"]
