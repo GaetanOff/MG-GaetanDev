@@ -6,6 +6,7 @@ from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from typing import Self
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
@@ -67,8 +68,17 @@ class Settings(BaseSettings):
 
     @field_validator("public_origin")
     @classmethod
-    def _strip_origin(cls, value: str) -> str:
-        return value.rstrip("/")
+    def _normalize_origin(cls, value: str) -> str:
+        """Écrit l'adresse comme le navigateur l'enverra, sinon toute action serait refusée."""
+        parts = urlsplit(value.strip())
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
+            raise ValueError("adresse attendue sous la forme https://mg.exemple.fr")
+        if parts.path.strip("/") or parts.query or parts.fragment:
+            raise ValueError("adresse attendue sans chemin, par exemple https://mg.exemple.fr")
+        default = {"http": 80, "https": 443}[parts.scheme]
+        port = "" if parts.port in (None, default) else f":{parts.port}"
+        host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+        return f"{parts.scheme}://{host}{port}"
 
     @field_validator("saic_message_poll_seconds")
     @classmethod
@@ -121,7 +131,7 @@ class Settings(BaseSettings):
 
     @property
     def is_local(self) -> bool:
-        return self.public_origin.startswith(("http://localhost", "http://127.0.0.1"))
+        return urlsplit(self.public_origin).hostname in ("localhost", "127.0.0.1", "::1")
 
     @property
     def is_demo(self) -> bool:

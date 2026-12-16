@@ -268,3 +268,33 @@ async def test_body_is_measured_not_trusted(demo_settings: Settings) -> None:
         response = await client.post("/api/auth/login", content=chunks(), headers=headers)
         assert response.status_code == 413
         assert read < 80 * 1024
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("https://MG.exemple.fr/", "https://mg.exemple.fr"),
+        ("https://mg.exemple.fr:443", "https://mg.exemple.fr"),
+        ("https://mg.exemple.fr:8443", "https://mg.exemple.fr:8443"),
+        ("http://localhost:8080", "http://localhost:8080"),
+    ],
+)
+def test_public_origin_is_normalized(typed: str, expected: str) -> None:
+    assert Settings(_env_file=None, public_origin=typed).public_origin == expected
+
+
+@pytest.mark.parametrize("wrong", ["https://mg.exemple.fr/app", "mg.exemple.fr", "ftp://x", ""])
+def test_unusable_public_origin_is_refused(wrong: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, public_origin=wrong)
+
+
+def test_only_this_machine_is_local() -> None:
+    for host in ("localhost.evil.example", "127.0.0.1.nip.io"):
+        with pytest.raises(ValidationError, match="https"):
+            Settings(
+                _env_file=None,
+                app_mode=AppMode.LIVE,
+                master_key=generate_master_key(),  # type: ignore[arg-type]
+                public_origin=f"http://{host}",
+            )
