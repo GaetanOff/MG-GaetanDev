@@ -62,7 +62,19 @@ def test_real_mg3_reading_is_converted() -> None:
     assert status.interior_temp_c == 26
     assert status.journey_km == 17.0
     assert status.climate is Climate.OFF
-    # 70 = 35 PSI, conversion contrôlée sur MG3.
+    assert status.tyre_front_left_bar == 2.8
+
+
+def test_tyre_unit_can_be_corrected() -> None:
+    psi = SensorMap.from_config({}, tyre_bar_per_unit=0.0345)
+    status = to_status(
+        BasicVehicleStatus(mileage=100, frontLeftTyrePressure=70),
+        None,
+        int(time.time()),
+        source=ReadSource.LIVE,
+        sensors=psi,
+        now=NOW,
+    )
     assert status.tyre_front_left_bar == pytest.approx(2.41, abs=0.01)
 
 

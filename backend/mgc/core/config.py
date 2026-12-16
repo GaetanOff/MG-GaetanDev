@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     saic_base_uri: str | None = None
 
     tank_capacity_l: float = Field(default=36.0, gt=0)
+    # 0,04 selon trois projets sur quatre, 0,0345 (PSI x 2) selon le quatrième : voir docs/01.
+    tyre_bar_per_unit: float = Field(default=0.04, ge=0.03, le=0.05)
     unlocked_alert_minutes: int = Field(default=15, ge=5)
     stale_after_hours: int = Field(default=48, ge=1)
 

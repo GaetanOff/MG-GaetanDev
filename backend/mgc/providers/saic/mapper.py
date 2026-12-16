@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from saic_ismart_client_ng.api.message import MessageEntity
@@ -33,7 +34,6 @@ from mgc.vehicle.domain import (
 
 NOT_AVAILABLE = -128
 _INVALID_TIMESTAMPS = frozenset({0, 2147483647})
-_PSI_X2_TO_BAR = 0.0689476 / 2
 _CLOCK_SKEW = timedelta(minutes=10)
 
 MG3_SERIES = "ZP22"
@@ -58,9 +58,12 @@ class SensorMap:
     bonnet: bool = False
     exterior_temp: bool = False
     seat_heat: bool = True
+    tyre_bar_per_unit: float = 0.04
 
     @classmethod
-    def from_config(cls, config: Mapping[str, str]) -> SensorMap:
+    def from_config(
+        cls, config: Mapping[str, str], *, tyre_bar_per_unit: float = 0.04
+    ) -> SensorMap:
         default = cls()
         return cls(
             doors=_digits(config.get("DOOR"), default.doors),
@@ -70,6 +73,7 @@ class SensorMap:
             bonnet=_flag(config.get("BONNUT"), default.bonnet),
             exterior_temp=_flag(config.get("EXTEMP"), default.exterior_temp),
             seat_heat=_flag(config.get("HEATEDSEAT"), default.seat_heat),
+            tyre_bar_per_unit=tyre_bar_per_unit,
         )
 
 
@@ -158,6 +162,7 @@ def to_status(
     )
     window = [_open(v) if s else None for v, s in zip(windows, sensors.windows, strict=True)]
     latitude, longitude, position_at = _position(gps, now)
+    tyre = partial(_tyre, bar_per_unit=sensors.tyre_bar_per_unit)
 
     return VehicleStatus(
         captured_at=captured_at,
@@ -183,10 +188,10 @@ def to_status(
         interior_temp_c=_temperature(basic.interiorTemperature),
         exterior_temp_c=_temperature(basic.exteriorTemperature) if sensors.exterior_temp else None,
         aux_battery_v=_scaled(basic.batteryVoltage, 10, minimum=50, maximum=200),
-        tyre_front_left_bar=_tyre(basic.frontLeftTyrePressure),
-        tyre_front_right_bar=_tyre(basic.frontRightTyrePressure),
-        tyre_rear_left_bar=_tyre(basic.rearLeftTyrePressure),
-        tyre_rear_right_bar=_tyre(basic.rearRightTyrePressure),
+        tyre_front_left_bar=tyre(basic.frontLeftTyrePressure),
+        tyre_front_right_bar=tyre(basic.frontRightTyrePressure),
+        tyre_rear_left_bar=tyre(basic.rearLeftTyrePressure),
+        tyre_rear_right_bar=tyre(basic.rearRightTyrePressure),
         climate=_CLIMATE.get(basic.remoteClimateStatus)
         if basic.remoteClimateStatus is not None
         else None,
@@ -247,8 +252,8 @@ def _temperature(value: int | None) -> int | None:
     return value
 
 
-def _tyre(value: int | None) -> float | None:
-    return round(value * _PSI_X2_TO_BAR, 2) if value is not None and 0 < value <= 255 else None
+def _tyre(value: int | None, *, bar_per_unit: float) -> float | None:
+    return round(value * bar_per_unit, 2) if value is not None and 0 < value <= 255 else None
 
 
 def _timestamp(value: int | None, now: datetime) -> datetime | None:

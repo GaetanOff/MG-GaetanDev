@@ -98,13 +98,16 @@ pour reconnaître une voiture non rechargeable.
 |---|---|---|
 | `mileage`, `fuelRange`, `currentJourneyDistance` | ÷ 10 → km | |
 | `batteryVoltage` | ÷ 10 → V | |
-| Pneus | × 0,04 → bar, estimation de la passerelle | L'auteur Dart retient PSI × 2, soit × 0,0345 |
+| Pneus | × 0,04 → bar | Réglable : `TYRE_BAR_PER_UNIT` |
 | Latitude, longitude | ÷ 1 000 000 | |
 | Toute valeur à `-128` | Absente | Valeur sentinelle |
 | `sunroofStatus = 1` | Ignorée | La MG3 n'a pas de toit ouvrant |
 
-Pour les pneus, MG Companion retient **PSI × 2** : c'est la conversion contrôlée sur une MG3, et elle
-retombe sur la pression recommandée de 2,3 bar.
+Pour les pneus, les sources divergent. La passerelle MQTT, l'intégration Home Assistant et le client
+Java utilisent 0,04 bar par unité. L'auteur de `saic_ismart` retient PSI × 2 (0,0345), en supposant une
+pression recommandée de 2,3 bar, alors qu'un propriétaire lit 2,5 bar sur l'étiquette de sa MG3 Hybrid+.
+MG Companion retient **0,04**. Comparez une fois avec le tableau de bord : si l'application affiche
+environ 15 % de plus, mettez `TYRE_BAR_PER_UNIT=0.0345` dans `.env`.
 
 ### Batterie hybride
 

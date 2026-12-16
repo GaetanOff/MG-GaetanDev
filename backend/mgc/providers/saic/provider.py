@@ -70,11 +70,13 @@ class SaicVehicleProvider(VehicleProvider):
         *,
         fan_before_climate: Callable[[], bool] = lambda: False,
         fan_settle_seconds: float = _FAN_SETTLE_SECONDS,
+        tyre_bar_per_unit: float = 0.04,
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._session = session
         self._fan_before_climate = fan_before_climate
         self._fan_settle_seconds = fan_settle_seconds
+        self._tyre_bar_per_unit = tyre_bar_per_unit
         self._clock = clock
         self._vin: str | None = None
         self._sensors = SensorMap()
@@ -283,7 +285,9 @@ class SaicVehicleProvider(VehicleProvider):
         vehicle = _select_vehicle(reply.vinList)
         identity = to_identity(vehicle)
         self._vin = identity.vin
-        self._sensors = SensorMap.from_config(model_config(vehicle))
+        self._sensors = SensorMap.from_config(
+            model_config(vehicle), tyre_bar_per_unit=self._tyre_bar_per_unit
+        )
         self._only_vehicle = len(reply.vinList) == 1
         return identity
 
