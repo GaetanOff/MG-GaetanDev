@@ -68,16 +68,26 @@ class ControlListener(SaicApiListener):
 
     def __init__(self) -> None:
         self.on_control_accepted: Callable[[], Awaitable[None]] | None = None
+        # MG a pris en charge la commande de l'appel en cours : il ne faut plus la renvoyer.
+        self.control_accepted = False
 
     async def on_response(
         self, path: str, body: str | None = None, headers: dict[str, str] | None = None
     ) -> None:
-        callback = self.on_control_accepted
-        if callback is None or body is None or not path.startswith("/vehicle/control"):
+        if body is None or not path.startswith("/vehicle/control") or not _is_success(body):
             return
-        if json.loads(body).get("code") == 0:
-            self.on_control_accepted = None
+        self.control_accepted = True
+        callback, self.on_control_accepted = self.on_control_accepted, None
+        if callback is not None:
             await callback()
+
+
+def _is_success(body: str) -> bool:
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(reply, dict) and reply.get("code") == 0
 
 
 class SaicSession:
@@ -126,8 +136,8 @@ class SaicSession:
         """Exécute un appel avec une session valide.
 
         Une action de l'utilisateur reprend la session à l'application officielle. Une tâche de
-        fond la lui laisse. Un appel refusé pour session perdue n'a pas été transmis à la
-        voiture : c'est le seul cas où il est relancé.
+        fond la lui laisse. Un appel refusé pour session perdue est relancé, sauf une commande
+        que MG avait déjà prise en charge : la voiture l'a peut-être exécutée.
         """
         async with self._lock:
             await self._ensure_login(user_initiated=user_initiated)
@@ -136,6 +146,8 @@ class SaicSession:
             except SaicLogoutException as exc:
                 if _is_clock_refusal(exc):
                     raise ServerClockWrong from None
+                if self.listener.control_accepted:
+                    raise SessionTakenOver(outcome_unknown=True) from None
                 if not user_initiated:
                     self._paused_until = self._clock() + self._takeover_pause
                     logger.info("saic_session_taken_over")
@@ -144,7 +156,7 @@ class SaicSession:
                 try:
                     return await self._run(operation)
                 except SaicLogoutException:
-                    raise SessionTakenOver from None
+                    raise SessionTakenOver(outcome_unknown=self.listener.control_accepted) from None
 
     async def close(self) -> None:
         await self._api.close()
@@ -193,6 +205,7 @@ class SaicSession:
         self._unclear_failures = 0
 
     async def _run[T](self, operation: Callable[[SaicApi], Awaitable[T]]) -> T:
+        self.listener.control_accepted = False
         try:
             async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
                 return await operation(self._api)

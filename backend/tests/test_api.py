@@ -311,6 +311,23 @@ async def test_ignored_command_is_not_called_a_success(
         assert len(gateway.commands) == 1, "jamais de second envoi"
 
 
+async def test_command_is_never_sent_twice(live_settings: Settings, gateway: FakeGateway) -> None:
+    """L'application officielle reprend la session alors que MG a déjà accepté la commande."""
+    async with running_app(live_settings) as client:
+        services_of(client).commands._verify_delays = (0.0,)
+        await login_live(client, live_settings)
+        await connect_account(client)
+        gateway.takeover_after_control = True
+        horn = await run_command(client, "find_car", horn=True)
+        assert len(gateway.commands) == 1, "un seul coup de klaxon"
+        assert horn["status"] == "unconfirmed", "son effet n'est pas observable"
+
+        gateway.takeover_after_control = True
+        unlock = await run_command(client, "unlock")
+        assert len(gateway.commands) == 2
+        assert unlock["status"] == "confirmed", "l'état relu le prouve"
+
+
 async def test_refused_command_fails(live_settings: Settings, gateway: FakeGateway) -> None:
     async with running_app(live_settings) as client:
         await login_live(client, live_settings)

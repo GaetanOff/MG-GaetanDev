@@ -128,6 +128,8 @@ class FakeGateway:
         # Réponse brute (statut, corps, type) renvoyée à la place de toutes les autres.
         # L'heure du client est fausse : MG refuse tout en 403.
         self.clock_refused = False
+        # L'application officielle reprend la session juste après la prise en charge.
+        self.takeover_after_control = False
         self.outage: tuple[int, str, str] | None = None
         self.turnstile_down = False
         self.spent_tokens: set[str] = set()
@@ -233,7 +235,11 @@ class FakeGateway:
             case "vehicle/status":
                 return self._deferred(request, self._live)
             case "vehicle/control":
-                return self._deferred(request, lambda: self._control(json.loads(plain)))
+                reply = self._deferred(request, lambda: self._control(json.loads(plain)))
+                if self.takeover_after_control:
+                    self.takeover_after_control = False
+                    self.official_app_logs_in()
+                return reply
             case "message/list":
                 return self._reply(request, {"code": 0, "data": self._messages(request)})
             case "message/status":
