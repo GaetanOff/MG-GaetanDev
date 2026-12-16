@@ -18,6 +18,7 @@ from saic_ismart_client_ng.api.vehicle.alarm import AlarmSwitch
 
 from mgc.providers.base import EmptyStatus
 from mgc.vehicle.domain import (
+    MG3_CLIMATE_MODES,
     AlarmSwitches,
     Climate,
     CommandCapability,
@@ -97,13 +98,19 @@ def to_identity(vin: VinInfo) -> VehicleIdentity:
     if not vin.vin:
         raise EmptyStatus("MG n'a pas renvoyé d'identifiant pour ce véhicule.")
     config = model_config(vin)
+    series = (vin.series or "").strip()
+    is_mg3 = series.upper().startswith(MG3_SERIES)
     commands = [
         CommandCapability(type=CommandType.LOCK, evidence=Evidence.REPORTED),
         CommandCapability(type=CommandType.UNLOCK, evidence=Evidence.REPORTED),
     ]
     if _flag(config.get("T11"), True):
         commands += [
-            CommandCapability(type=CommandType.CLIMATE_START, evidence=Evidence.PARTIAL),
+            CommandCapability(
+                type=CommandType.CLIMATE_START,
+                evidence=Evidence.REPORTED if is_mg3 else Evidence.PARTIAL,
+                modes=MG3_CLIMATE_MODES if is_mg3 else None,
+            ),
             CommandCapability(type=CommandType.CLIMATE_STOP, evidence=Evidence.REPORTED),
         ]
     if SensorMap.from_config(config).seat_heat:
@@ -113,8 +120,7 @@ def to_identity(vin: VinInfo) -> VehicleIdentity:
         CommandCapability(type=CommandType.FIND_CAR, evidence=Evidence.UNVERIFIED),
     ]
     model = (vin.modelName or "").strip()
-    series = (vin.series or "").strip()
-    name = "MG3 Hybrid+" if series.upper().startswith(MG3_SERIES) else model or "MG"
+    name = "MG3 Hybrid+" if is_mg3 else model or "MG"
     return VehicleIdentity(
         vin=vin.vin,
         name=name,

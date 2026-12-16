@@ -423,8 +423,8 @@ function VehicleSection() {
       <div className="divide-y divide-line">
         <SwitchRow
           label="Ventiler avant de chauffer ou refroidir"
-          hint="Sur les MG3 en logiciel 25.5, la climatisation lancée seule s'allume sans souffler."
-          checked={preferences?.fan_before_climate ?? true}
+          hint="À activer seulement si la climatisation s'allume sans souffler. Consomme une commande de plus."
+          checked={preferences?.fan_before_climate ?? false}
           disabled={!preferences}
           onChange={(value) => save({ fan_before_climate: value })}
         />

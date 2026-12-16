@@ -184,11 +184,17 @@ class Evidence(StrEnum):
     UNVERIFIED = "unverified"
 
 
+# La MG3 Hybrid+ accepte le dégivrage avant mais ne l'exécute pas (docs/01).
+MG3_CLIMATE_MODES = (ClimateMode.HEAT, ClimateMode.COOL, ClimateMode.FAN)
+
+
 class CommandCapability(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: CommandType
     evidence: Evidence
+    # Modes de climatisation proposés. None : tous.
+    modes: tuple[ClimateMode, ...] | None = None
 
 
 class VehicleIdentity(BaseModel):

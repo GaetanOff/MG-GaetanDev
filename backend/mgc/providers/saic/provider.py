@@ -50,10 +50,9 @@ from mgc.vehicle.domain import (
 
 logger = logging.getLogger(__name__)
 
-# Index de température de la passerelle MQTT (2 = 16 °C, 14 = 28 °C). La MG3 MY25.5 ne règle pas
-# la température : seuls les extrêmes ont un effet constaté.
+# La MG3 règle de 16 à 30 °C, index = température - 14. Les deux extrêmes sont utilisés.
 _TEMPERATURE_COLD = 2
-_TEMPERATURE_HOT = 14
+_TEMPERATURE_HOT = 16
 _SEAT_ON_LEVEL = 1
 _FAN_SETTLE_SECONDS = 3.0
 # Au-delà, MG a renvoyé un ancien état au lieu d'interroger la voiture. Même seuil que la
@@ -68,7 +67,7 @@ class SaicVehicleProvider(VehicleProvider):
         self,
         session: SaicSession,
         *,
-        fan_before_climate: Callable[[], bool] = lambda: True,
+        fan_before_climate: Callable[[], bool] = lambda: False,
         fan_settle_seconds: float = _FAN_SETTLE_SECONDS,
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
@@ -200,7 +199,10 @@ class SaicVehicleProvider(VehicleProvider):
         )
 
     async def _start_climate_after_fan(self, vin: str, command: VehicleCommand) -> CommandReply:
-        """Contournement MY25.5 : sans ventilation préalable, la clim s'allume sans souffler."""
+        """Contournement pour les MY25.5 dont la clim s'allume sans souffler.
+
+        Désactivé par défaut : il consomme une commande de plus, et MG les compte.
+        """
         await self._session.call(lambda api: api.start_ac_blowing(vin), user_initiated=True)
         await asyncio.sleep(self._fan_settle_seconds)
         try:

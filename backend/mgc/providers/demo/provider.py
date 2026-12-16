@@ -23,6 +23,7 @@ from mgc.providers.base import (
     VehicleUnreachable,
 )
 from mgc.vehicle.domain import (
+    MG3_CLIMATE_MODES,
     AlarmSwitches,
     Climate,
     ClimateMode,
@@ -46,7 +47,11 @@ DEMO_IDENTITY = VehicleIdentity(
     commands=(
         CommandCapability(type=CommandType.LOCK, evidence=Evidence.REPORTED),
         CommandCapability(type=CommandType.UNLOCK, evidence=Evidence.REPORTED),
-        CommandCapability(type=CommandType.CLIMATE_START, evidence=Evidence.PARTIAL),
+        CommandCapability(
+            type=CommandType.CLIMATE_START,
+            evidence=Evidence.REPORTED,
+            modes=MG3_CLIMATE_MODES,
+        ),
         CommandCapability(type=CommandType.CLIMATE_STOP, evidence=Evidence.REPORTED),
         CommandCapability(type=CommandType.SEAT_HEAT, evidence=Evidence.REPORTED),
         CommandCapability(type=CommandType.REAR_WINDOW_HEAT, evidence=Evidence.UNVERIFIED),

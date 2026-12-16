@@ -28,7 +28,8 @@ un propriétaire de MG3 Hybrid européenne, et un second relevé complet de MG3 
 | Consommation | Absente de l'API | À estimer depuis la jauge |
 | Verrouiller, déverrouiller | Oui | Propriétaires, dont un MY25.5 |
 | Ventilation, sièges chauffants | Oui | Propriétaire MY25.5 |
-| Chaud, froid à distance | Partiel sur MY25.5 | Voir « Climatisation » |
+| Chaud, froid à distance | Oui, à contrôler sur MY25.5 | Voir « Climatisation » |
+| Dégivrage avant | Non proposé | Accepté mais sans effet sur MG3 |
 | Lunette arrière, appel lumineux | Exposés par l'API | Aucun retour sur MG3 |
 | Alertes d'anomalie | Oui | Un propriétaire : défaut de capteur de pneus |
 | Alertes de démarrage, d'alarme, de déplacement | Exposées par l'API | Aucun retour sur MG3 |
@@ -112,22 +113,30 @@ retombe sur la pression recommandée de 2,3 bar.
 batterie, mais personne ne l'a confirmé sur MG3. La valeur est donc **masquée par défaut**, activable
 dans les paramètres et présentée comme non vérifiée.
 
-### Climatisation sur MY25.5
+### Climatisation
 
-C'est le point à surveiller pour une voiture de 2026. Sur les MG3 en logiciel 25.5, deux propriétaires
-rapportent que « chaud » et « froid » sont acceptés, que le voyant s'allume, mais que la ventilation ne
-démarre pas. Contournement confirmé par les deux : lancer d'abord la **ventilation seule**, attendre la
-réponse de la voiture, puis demander le chaud ou le froid. La température n'est pas réglable, seuls le
-minimum et le maximum agissent.
+Un propriétaire de MG3 a testé chaque commande debout à côté de sa voiture
+([ticket 258](https://github.com/townsmcp/mg-saic-ha/issues/258)) :
 
-MG Companion applique cette séquence par défaut (désactivable) et ne propose pas de réglage de
-température. Le statut « confirmé » signifie que **la voiture déclare la climatisation active**. Il ne
-prouve pas qu'elle souffle.
+- la commande simple, ventilation 2 et température, fait souffler la climatisation ;
+- la commande complète, avec le marche/arrêt du compresseur, est acceptée mais ignorée ;
+- le dégivrage avant est accepté mais sans effet. MG Companion ne le propose donc pas sur MG3.
 
-Tant que la climatisation tourne, les autres commandes sont refusées (code 3).
+MG Companion envoie la commande simple. « Froid » demande 16 °C, « Chaud » 30 °C.
 
-Aucune source ne dit si le moteur thermique démarre. L'application avertit donc de ne pas lancer la
-climatisation dans un local fermé.
+**Quota.** MG n'accepte qu'environ trois commandes de climatisation à distance, puis les refuse jusqu'au
+prochain démarrage de la voiture.
+
+**MY25.5.** Deux propriétaires en logiciel 25.5 rapportent que « chaud » et « froid », lancés depuis
+l'application officielle, allument le voyant sans souffler, et que lancer d'abord la ventilation seule
+règle le problème. **Réglages > Ventiler avant de chauffer ou refroidir** applique cette séquence. Elle est
+désactivée par défaut, car elle consomme deux commandes du quota.
+
+Le statut « confirmé » signifie que **la voiture déclare la climatisation active**. Il ne prouve pas
+qu'elle souffle. Tant qu'elle tourne, les autres commandes peuvent être refusées (code 3).
+
+**Le moteur peut démarrer.** C'est constaté en chauffage sur le MG ZS Hybrid+, qui partage le même système
+hybride. L'application avertit donc de ne jamais lancer la climatisation dans un local fermé.
 
 ### Alertes et démarrages
 

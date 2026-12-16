@@ -44,7 +44,14 @@ function Commands({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boo
   return (
     <div className="lg:columns-2 lg:gap-16 [&>section]:mb-11 [&>section]:break-inside-avoid">
       <Access vehicle={vehicle} disabled={disabled} run={run} />
-      {has('climate_start') && <Climate vehicle={vehicle} disabled={disabled} run={run} />}
+      {has('climate_start') && (
+        <Climate
+          vehicle={vehicle}
+          disabled={disabled}
+          run={run}
+          offered={capabilities.get('climate_start')?.modes ?? null}
+        />
+      )}
       {(has('seat_heat') || has('rear_window_heat')) && (
         <Comfort
           vehicle={vehicle}
@@ -171,7 +178,12 @@ function Defrost({ className }: { className?: string }) {
   )
 }
 
-function Climate({ vehicle, disabled, run }: SectionProps) {
+interface ClimateProps extends SectionProps {
+  offered: ClimateMode[] | null
+}
+
+function Climate({ vehicle, disabled, run, offered }: ClimateProps) {
+  const modes = MODES.filter(({ mode }) => !offered || offered.includes(mode))
   const { climate, interior_temp_c } = vehicle.values
   const active = climate !== undefined && climate !== 'off'
   return (
@@ -182,8 +194,8 @@ function Climate({ vehicle, disabled, run }: SectionProps) {
           ? 'Température intérieure inconnue'
           : `${interior_temp_c} °C dans l'habitacle`}
       </p>
-      <div className="mt-4 grid grid-cols-4 gap-px overflow-hidden rounded-xl">
-        {MODES.map(({ mode, label, icon: Icon }) => (
+      <div className="mt-4 grid auto-cols-fr grid-flow-col gap-px overflow-hidden rounded-xl">
+        {modes.map(({ mode, label, icon: Icon }) => (
           <button
             key={mode}
             type="button"
@@ -205,8 +217,9 @@ function Climate({ vehicle, disabled, run }: SectionProps) {
         Arrêter
       </Button>
       <p className="mt-3 text-sm text-muted">
-        La température n'est pas réglable à distance sur cette voiture. Tant que la climatisation
-        tourne, les autres commandes sont refusées.
+        Chaud et Froid demandent la température la plus haute ou la plus basse. Tant que la
+        climatisation tourne, les autres commandes peuvent être refusées. Après environ trois
+        démarrages à distance, MG exige de redémarrer la voiture.
       </p>
     </section>
   )

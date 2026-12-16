@@ -47,7 +47,7 @@ def clock() -> Clock:
 
 
 def make_provider(
-    gateway: FakeGateway, clock: Clock, *, password: str = PASSWORD, fan_first: bool = True
+    gateway: FakeGateway, clock: Clock, *, password: str = PASSWORD, fan_first: bool = False
 ) -> SaicVehicleProvider:
     session = SaicSession(
         SaicCredentials(USERNAME, password),
@@ -270,22 +270,26 @@ async def test_refusal_quotes_mg(gateway: FakeGateway, provider: SaicVehicleProv
     assert len(caught.value.message) <= 255
 
 
-async def test_heat_starts_the_fan_first(
-    gateway: FakeGateway, provider: SaicVehicleProvider
-) -> None:
+async def test_fan_first_can_be_enabled(gateway: FakeGateway, clock: Clock) -> None:
     """Contournement MY25.5 : ventilation, réponse de la voiture, puis chaud."""
+    provider = make_provider(gateway, clock, fan_first=True)
     reply = await provider.execute(climate(ClimateMode.HEAT), ignore)
     assert [c["params"][19] for c in gateway.commands] == [1, 2]
-    assert gateway.commands[1]["params"][20] == 14
     assert reply.status is not None
     assert reply.status.climate is Climate.ON
-
-
-async def test_fan_first_can_be_disabled(gateway: FakeGateway, clock: Clock) -> None:
-    provider = make_provider(gateway, clock, fan_first=False)
-    await provider.execute(climate(ClimateMode.COOL), ignore)
-    assert [c["params"][19] for c in gateway.commands] == [2]
     await provider.close()
+
+
+async def test_heat_and_cool_spend_a_single_command(
+    gateway: FakeGateway, provider: SaicVehicleProvider
+) -> None:
+    """La commande simple, seule suivie d'effet sur MG3 : ventilation 2 et température."""
+    await provider.execute(climate(ClimateMode.COOL), ignore)
+    await provider.execute(climate(ClimateMode.HEAT), ignore)
+    assert [c["params"] for c in gateway.commands] == [
+        {19: 2, 20: 2, 255: 0},
+        {19: 2, 20: 16, 255: 0},
+    ]
 
 
 async def test_fan_and_defrost_are_single_commands(

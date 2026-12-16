@@ -125,8 +125,7 @@ class CommandService:
             if existing is not None:
                 return existing
             vehicle = await self._vehicles.require_vehicle(db)
-            if command.type.value not in {c["type"] for c in vehicle.commands}:
-                raise CommandUnavailable
+            _check_available(command, vehicle)
             if await self.active(db, vehicle) is not None:
                 raise Conflict("Une commande est déjà en cours.", code="command_in_progress")
             row = Command(
@@ -293,6 +292,15 @@ class CommandService:
         async with self._sessions() as db:
             await db.execute(update(Command).where(Command.id == command_id).values(**values))
             await db.commit()
+
+
+def _check_available(command: VehicleCommand, vehicle: Vehicle) -> None:
+    capability = next((c for c in vehicle.commands if c["type"] == command.type.value), None)
+    if capability is None:
+        raise CommandUnavailable
+    modes = capability.get("modes")
+    if modes is not None and command.params.mode not in modes:
+        raise CommandUnavailable
 
 
 def _check_params(command: VehicleCommand) -> None:

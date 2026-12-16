@@ -15,7 +15,7 @@ class Preferences(BaseModel):
     notify_vehicle_info: bool = True
     notify_alarm: bool = True
     notify_vehicle_start: bool = True
-    fan_before_climate: bool = True
+    fan_before_climate: bool = False
     show_hybrid_battery: bool = False
 
 

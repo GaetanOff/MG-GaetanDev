@@ -57,7 +57,7 @@ export function useConfirmedCommand() {
   const { data: preferences } = usePreferences()
   const [pending, setPending] = useState<CommandRequest | null>(null)
   const [open, setOpen] = useState(false)
-  const fanFirst = preferences?.fan_before_climate ?? true
+  const fanFirst = preferences?.fan_before_climate ?? false
   const prompt = pending && promptFor(pending, fanFirst)
 
   const run = (request: CommandRequest) => {

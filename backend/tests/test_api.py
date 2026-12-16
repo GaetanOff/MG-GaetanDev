@@ -376,6 +376,25 @@ async def test_database_outage_does_not_block_the_next_commands(
         assert command["status"] == "unconfirmed"
 
 
+async def test_mg3_does_not_offer_front_defrost(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        dashboard = await connect_account(client)
+        (climate,) = (c for c in dashboard["vehicle"]["commands"] if c["type"] == "climate_start")
+        assert climate["modes"] == ["heat", "cool", "fan"]
+        body = {
+            "type": "climate_start",
+            "params": {"mode": "defrost"},
+            "confirmed": True,
+            "idempotency_key": "degivrage",
+        }
+        response = await send(client, "POST", "/api/commands", body)
+        assert response.json()["error"]["code"] == "command_unavailable"
+        assert gateway.commands == []
+
+
 async def test_refused_command_fails(live_settings: Settings, gateway: FakeGateway) -> None:
     async with running_app(live_settings) as client:
         await login_live(client, live_settings)

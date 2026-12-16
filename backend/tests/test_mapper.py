@@ -121,7 +121,7 @@ def test_identity() -> None:
     assert identity.name == "MG3 Hybrid+"
     evidence = {c.type: c.evidence for c in identity.commands}
     assert evidence[CommandType.UNLOCK] is Evidence.REPORTED
-    assert evidence[CommandType.CLIMATE_START] is Evidence.PARTIAL
+    assert evidence[CommandType.CLIMATE_START] is Evidence.REPORTED
     assert evidence[CommandType.FIND_CAR] is Evidence.UNVERIFIED
 
 

@@ -67,6 +67,7 @@ class Connection(BaseModel):
 class CommandView(BaseModel):
     type: str
     evidence: str
+    modes: list[str] | None
     confirmed_at: datetime | None
 
 
@@ -117,6 +118,8 @@ class VehicleService:
         # Erreur survenue avant que la voiture soit connue : elle n'a pas encore de ligne en base.
         self._early_error: str | None = None
         self._started_at: datetime | None = None
+        # Les équipements sont relus une fois par démarrage : leur interprétation peut évoluer.
+        self._identified = False
 
     # Fournisseur
 
@@ -126,6 +129,7 @@ class VehicleService:
         self._error_reported = False
         self._early_error = None
         self._last_refresh_request = None
+        self._identified = False
         if previous is not None:
             await previous.close()
 
@@ -144,6 +148,7 @@ class VehicleService:
         vehicle.commands = [c.model_dump(mode="json") for c in identity.commands]
         await db.flush()
         self.vehicle_id = vehicle.id
+        self._identified = True
         return vehicle
 
     async def require_vehicle(self, db: AsyncSession) -> Vehicle:
@@ -224,7 +229,7 @@ class VehicleService:
             return
         try:
             async with self._sessions() as db:
-                if await self.find_vehicle(db) is None:
+                if not self._identified or await self.find_vehicle(db) is None:
                     await self.register(db, await provider.identify())
                     await db.commit()
             if live:
@@ -400,6 +405,7 @@ class VehicleService:
                 CommandView(
                     type=command["type"],
                     evidence=command["evidence"],
+                    modes=command.get("modes"),
                     confirmed_at=confirmed.get(command["type"]),
                 )
                 for command in vehicle.commands
