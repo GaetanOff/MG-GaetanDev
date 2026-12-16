@@ -46,9 +46,42 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
+# Bases des mots de passe longs les plus courants dans les fuites publiques.
+_COMMON = (
+    "password",
+    "motdepasse",
+    "azerty",
+    "qwerty",
+    "qwertz",
+    "123456",
+    "abcdef",
+    "iloveyou",
+    "jetaime",
+    "administrateur",
+    "administrator",
+    "bienvenue",
+    "welcome",
+    "soleil",
+    "doudou",
+    "mgcompanion",
+)
+
+
+def _is_guessable(password: str) -> bool:
+    """Trop peu de caractères différents, ou un mot courant à peine allongé."""
+    plain = "".join(char for char in password.lower() if char.isalnum())
+    if len(set(plain)) < 6:
+        return True
+    for word in _COMMON:
+        plain = plain.replace(word, "")
+    return len(set(plain)) < 5
+
+
 def hash_password(password: str) -> str:
     if len(password) < MIN_PASSWORD_LENGTH:
         raise WeakPassword
+    if _is_guessable(password):
+        raise WeakPassword("Ce mot de passe est trop facile à deviner.")
     return _hasher.hash(password)
 
 

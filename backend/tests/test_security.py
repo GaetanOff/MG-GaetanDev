@@ -12,6 +12,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import text
 
+from mgc.auth.service import WeakPassword, hash_password
 from mgc.core.config import AppMode, Settings, get_settings
 from mgc.core.crypto import SecretBox, SecretDecryptionError, generate_master_key
 from mgc.core.errors import TooManyRequests
@@ -321,3 +322,25 @@ def test_damaged_secret_is_unreadable_not_fatal(damage: Callable[[str], str]) ->
     secrets = box()
     with pytest.raises(SecretDecryptionError):
         secrets.decrypt(damage(secrets.encrypt("motdepasse", context="a")), context="a")
+
+
+@pytest.mark.parametrize(
+    ("password", "accepted"),
+    [
+        ("aaaaaaaaaaaa", False),
+        ("121212121212", False),
+        ("Password123456!", False),
+        ("motdepasse2026", False),
+        ("azertyazerty12", False),
+        ("MGCompanion2026", False),
+        ("un-mot-de-passe-solide", True),
+        ("tortue violette garage", True),
+        ("k9#vRz2!pQ7w", True),
+    ],
+)
+def test_guessable_passwords_are_refused(password: str, accepted: bool) -> None:
+    if accepted:
+        assert hash_password(password)
+    else:
+        with pytest.raises(WeakPassword):
+            hash_password(password)
