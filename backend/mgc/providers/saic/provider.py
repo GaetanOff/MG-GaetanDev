@@ -63,7 +63,8 @@ _FAN_SETTLE_SECONDS = 3.0
 # passerelle MQTT.
 _MAX_LIVE_AGE = timedelta(minutes=15)
 _MESSAGE_PAGE_SIZE = 10
-_MESSAGE_PAGES = 3
+# Assez pour plusieurs semaines d'interruption. Le repère est presque toujours en première page.
+_MESSAGE_PAGES = 30
 
 
 @dataclass

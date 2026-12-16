@@ -11,7 +11,7 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.core.config import Settings
@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 # Un démarrage ancien n'apprend plus rien. Une alerte reste utile, même reçue en retard.
 _START_FRESHNESS = timedelta(minutes=30)
 _LATE = timedelta(minutes=10)
+# Écart toléré dans l'ordre d'arrivée des messages.
+_DISORDER = timedelta(hours=1)
 # Un quart d'heure au rythme par défaut.
 _FAILURES_BEFORE_ALERT = 15
 
@@ -141,12 +143,21 @@ class MessageWatcher:
                 )
             )
         )
+        # Si le dernier message lu a été supprimé dans l'application officielle, la relève remonte
+        # plus loin que lui : ces vieux messages sont gardés, pas annoncés.
+        newest_known = await db.scalar(
+            select(func.max(Event.occurred_at)).where(
+                Event.vehicle_id == vehicle.id, Event.external_id.is_not(None)
+            )
+        )
         started_at: datetime | None = None
         # MG date à la seconde : à égalité, l'ordre de la boîte départage.
         for message in sorted(reversed(messages), key=lambda m: m.sent_at):
             if message.id in known:
                 continue
-            fresh = not first_time
+            fresh = not first_time and (
+                newest_known is None or message.sent_at >= newest_known - _DISORDER
+            )
             if message.kind is MessageKind.START:
                 fresh = fresh and now - message.sent_at <= _START_FRESHNESS
                 started_at = message.sent_at if fresh else started_at

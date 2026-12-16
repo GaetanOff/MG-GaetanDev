@@ -11,8 +11,10 @@ import httpx
 import pytest
 from pydantic import ValidationError
 from saic_ismart_client_ng.api.message import MessageEntity
+from sqlalchemy import func, select
 
 from mgc.core.config import Settings
+from mgc.notifications.models import Event
 from mgc.providers.base import ServiceDown
 from mgc.providers.saic.mapper import to_message
 from mgc.providers.saic.provider import SaicVehicleProvider
@@ -167,6 +169,46 @@ async def test_silent_mailbox_failure_is_reported_once(
             await services_of(client).messages.check()
         (item,) = await notifications(client)
         assert item["title"] == "Alertes MG indisponibles"
+
+
+async def test_long_interruption_loses_nothing(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        watcher = services_of(client).messages
+        gateway.post_message("323", "Vehicle Start", minutes_ago=900)
+        await watcher.check()
+        gateway.post_message("805", "Alarme ancienne", minutes_ago=890)
+        for index in range(60):
+            gateway.post_message("323", "Vehicle Start", minutes_ago=800 - index)
+        await watcher.check()
+        (item,) = await notifications(client)
+        assert "Alarme ancienne" in item["body"]
+        async with services_of(client).sessions() as db:
+            stored = await db.scalar(
+                select(func.count()).select_from(Event).where(Event.external_id.is_not(None))
+            )
+        assert stored == 62
+
+        gateway.message_reads = 0
+        await watcher.check()
+        assert gateway.message_reads == 1
+
+
+async def test_deleted_marker_does_not_replay_old_alarms(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        for index in range(25):
+            gateway.post_message("805", f"Ancienne {index}", minutes_ago=9000 - index * 100)
+        await services_of(client).messages.check()
+        del gateway.messages[0]
+        await services_of(client).messages.check()
+        assert await notifications(client) == []
 
 
 async def test_preferences_silence_but_keep_history(
