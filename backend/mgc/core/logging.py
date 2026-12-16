@@ -64,7 +64,7 @@ def configure_logging(level: str) -> None:
     saic = logging.getLogger("saic_ismart_client_ng")
     saic.setLevel(logging.CRITICAL + 1)
     saic.propagate = False
-    for name in ("httpx", "httpcore", "tenacity"):
+    for name in ("httpx", "httpcore", "tenacity", "urllib3"):
         logging.getLogger(name).setLevel(logging.WARNING)
     for name in ("uvicorn", "uvicorn.error"):
         logger = logging.getLogger(name)

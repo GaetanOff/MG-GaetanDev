@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from mgc.cli import gen_keys
 from mgc.core.config import Settings
+from mgc.core.logging import configure_logging
 from mgc.notifications.models import PushSubscription
 from mgc.notifications.service import Notifier
 
@@ -98,6 +99,21 @@ def test_redirection_is_not_followed(push_service: PushService, notifier: Notifi
         push_service.paths.clear()
         assert notifier._send(subscription, "x") == status
         assert push_service.paths == ["/abonnement"]
+
+
+def test_unreachable_service_does_not_log_the_address(
+    notifier: Notifier, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging("DEBUG")
+    phone = ec.generate_private_key(ec.SECP256R1())
+    public = phone.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    subscription = PushSubscription(
+        endpoint="http://127.0.0.1:9/adresse-secrete", p256dh=b64(public), auth=b64(b"0" * 16)
+    )
+    assert notifier._send(subscription, "x") is None
+    logs = capsys.readouterr().out
+    assert "push_failed" in logs
+    assert "adresse-secrete" not in logs
 
 
 def test_expired_subscription_is_reported(push_service: PushService, notifier: Notifier) -> None:

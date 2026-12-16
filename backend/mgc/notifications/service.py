@@ -150,6 +150,7 @@ class Notifier:
             status = exc.response.status_code if exc.response is not None else None
             logger.warning("push_failed", extra={"status": status})
             return status
-        except Exception:
-            logger.warning("push_failed", exc_info=True)
+        except Exception as exc:
+            # Le texte de l'erreur contient l'adresse de l'abonnement, qui vaut un secret.
+            logger.warning("push_failed", extra={"reason": type(exc).__name__})
             return None

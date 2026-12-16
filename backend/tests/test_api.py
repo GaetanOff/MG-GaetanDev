@@ -326,6 +326,22 @@ async def test_login_burst_is_bounded_and_does_not_freeze(live_settings: Setting
         assert worst < 0.5, "la boucle d'événements reste disponible"
 
 
+async def test_database_errors_do_not_log_values(
+    demo_settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async with running_app(demo_settings) as client:
+        async with services_of(client).engine.begin() as connection:
+            await connection.execute(text("ALTER TABLE snapshots RENAME TO ailleurs"))
+        await send(client, "POST", "/api/auth/demo")
+        provider = services_of(client).vehicles.provider
+        assert provider is not None
+        await services_of(client).vehicles.sync(live=False, user_initiated=False)
+        position = (await provider.read_cached()).latitude
+    logs = capsys.readouterr().out
+    assert "sync_failed" in logs
+    assert str(position) not in logs
+
+
 async def test_live_journey(
     live_settings: Settings, gateway: FakeGateway, capsys: pytest.CaptureFixture[str]
 ) -> None:
