@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import logging
 import time
 from collections.abc import Callable, Mapping
@@ -12,7 +13,7 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.core.config import Settings
@@ -138,13 +139,20 @@ class VehicleService:
             await previous.close()
 
     async def register(self, db: AsyncSession, identity: VehicleIdentity) -> Vehicle:
-        vin_hash = sha256_hex(identity.vin)
-        vehicle = await db.scalar(select(Vehicle).where(Vehicle.vin_hash == vin_hash))
+        vin_hash = self._vin_digest(identity.vin)
+        suffix = identity.vin[-6:]
+        # La fin du VIN retrouve la voiture après un changement de MASTER_KEY, ou si elle a été
+        # enregistrée avec l'ancienne empreinte.
+        vehicle = await db.scalar(
+            select(Vehicle)
+            .where(or_(Vehicle.vin_hash == vin_hash, Vehicle.vin_suffix == suffix))
+            .order_by((Vehicle.vin_hash == vin_hash).desc())
+            .limit(1)
+        )
         if vehicle is None:
-            vehicle = Vehicle(
-                vin_hash=vin_hash, vin_suffix=identity.vin[-6:], state={}, active_alerts=[]
-            )
+            vehicle = Vehicle(vin_suffix=suffix, state={}, active_alerts=[])
             db.add(vehicle)
+        vehicle.vin_hash = vin_hash
         vehicle.name = identity.name
         vehicle.model_year = identity.model_year
         vehicle.series = identity.series
@@ -154,6 +162,12 @@ class VehicleService:
         self.vehicle_id = vehicle.id
         self._identified = True
         return vehicle
+
+    def _vin_digest(self, vin: str) -> str:
+        """Avec une clé absente de la base : un VIN se retrouve vite depuis une empreinte nue."""
+        if self._settings.master_key is None:
+            return sha256_hex(vin)
+        return hmac.new(self._settings.master_key_bytes, vin.encode(), "sha256").hexdigest()
 
     async def require_vehicle(self, db: AsyncSession) -> Vehicle:
         vehicle = await self.find_vehicle(db)

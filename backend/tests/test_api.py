@@ -17,9 +17,11 @@ from mgc.cli import _create_user
 from mgc.commands.models import Command
 from mgc.core import config
 from mgc.core.config import Settings
+from mgc.core.crypto import generate_master_key, sha256_hex
 from mgc.history.models import Trip
 from mgc.notifications.models import Event, PushSubscription
 from mgc.services import Services
+from mgc.vehicle.models import Vehicle
 from tests.conftest import ORIGIN, WRITE_HEADERS, running_app
 from tests.fake_gateway import PASSWORD, USERNAME, VIN, FakeGateway
 
@@ -800,3 +802,27 @@ async def test_crash_keeps_security_headers(
         assert response.status_code == 500
         assert response.headers["cache-control"] == "no-store"
         assert "default-src 'self'" in response.headers["content-security-policy"]
+
+
+async def test_vin_fingerprint_is_keyed_and_survives_a_new_key(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async def fingerprints(client: httpx.AsyncClient) -> list[tuple[int, str]]:
+        async with services_of(client).sessions() as db:
+            rows = await db.execute(select(Vehicle.id, Vehicle.vin_hash))
+            return [(row.id, row.vin_hash) for row in rows]
+
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        ((vehicle_id, first),) = await fingerprints(client)
+        assert first != sha256_hex(VIN)
+        assert (await send(client, "DELETE", "/api/settings/saic")).status_code == 204
+    changed = live_settings.model_copy(update={"master_key": SecretStr(generate_master_key())})
+    async with running_app(changed) as client:
+        body = {"email": OWNER, "password": OWNER_PASSWORD}
+        await send(client, "POST", "/api/auth/login", body)
+        await connect_account(client)
+        ((same_id, second),) = await fingerprints(client)
+        assert same_id == vehicle_id, "l'historique reste attaché à la même voiture"
+        assert second != first
