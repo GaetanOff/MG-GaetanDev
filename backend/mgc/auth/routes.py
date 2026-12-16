@@ -77,13 +77,16 @@ async def read_status(services: AppServices, db: Db) -> StatusOut:
 async def login(
     body: LoginIn, request: Request, response: Response, services: AppServices, db: Db
 ) -> UserOut:
-    account_key = f"account:{normalize_email(body.email)}"
+    email = normalize_email(body.email)
+    account_key = f"account:{client_ip(request)}:{email}"
     services.login_limiter_ip.check(client_ip(request))
     # Avant le compteur du compte : un robot ne doit pas pouvoir bloquer la connexion d'autrui.
     await services.turnstile.verify(body.turnstile_token)
     services.login_limiter_account.check(account_key)
+    services.login_limiter_total.check(email)
     user = await authenticate(db, body.email, body.password.get_secret_value())
     services.login_limiter_account.reset(account_key)
+    services.login_limiter_total.reset(email)
     token = await open_session(db, user, services.settings, utcnow())
     set_session_cookie(response, token, services.settings)
     return UserOut(email=user.email, mode=services.settings.app_mode)

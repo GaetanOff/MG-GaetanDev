@@ -54,7 +54,10 @@ class Services:
         self.preferences = Preferences()
 
         self.login_limiter_ip = SlidingWindowLimiter(LOGINS_PER_IP, 300)
+        # Par compte et par réseau : un inconnu ne peut pas bloquer le propriétaire ailleurs.
         self.login_limiter_account = SlidingWindowLimiter(5, 300)
+        # Plafond tous réseaux confondus, contre une attaque répartie.
+        self.login_limiter_total = SlidingWindowLimiter(100, 300)
         self.command_limiter = SlidingWindowLimiter(10, 60)
         self.account_limiter = SlidingWindowLimiter(4, 600)
         self._lock_connection: AsyncConnection | None = None

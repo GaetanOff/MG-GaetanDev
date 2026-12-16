@@ -17,7 +17,7 @@ from mgc.core.config import Settings
 from mgc.history.models import Trip
 from mgc.notifications.models import Event
 from mgc.services import Services
-from tests.conftest import WRITE_HEADERS, running_app
+from tests.conftest import ORIGIN, WRITE_HEADERS, running_app
 from tests.fake_gateway import PASSWORD, USERNAME, VIN, FakeGateway
 
 OWNER = "proprietaire@example.com"
@@ -284,6 +284,24 @@ async def test_brute_force_is_slowed(live_settings: Settings) -> None:
         ]
         assert codes[:5] == [401] * 5
         assert codes[5:] == [429] * 2
+
+
+def from_address(client: httpx.AsyncClient, address: str) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=client.app, client=(address, 1234))  # type: ignore[attr-defined]
+    return httpx.AsyncClient(transport=transport, base_url=ORIGIN)
+
+
+async def test_a_stranger_cannot_lock_the_owner_out(live_settings: Settings) -> None:
+    async with running_app(live_settings) as client:
+        await create_owner(live_settings)
+        wrong = {"email": OWNER, "password": "mauvais-mot-de-passe"}
+        async with from_address(client, "203.0.113.50") as stranger:
+            for _ in range(8):
+                last = await send(stranger, "POST", "/api/auth/login", wrong)
+            assert last.status_code == 429
+        async with from_address(client, "198.51.100.7") as owner:
+            right = {"email": OWNER, "password": OWNER_PASSWORD}
+            assert (await send(owner, "POST", "/api/auth/login", right)).status_code == 200
 
 
 async def test_live_journey(
