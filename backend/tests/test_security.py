@@ -102,6 +102,11 @@ def format_log(message: str, **extra: object) -> str:
         '"access_token": "jeton-secret-1"',
         "password=MotDePasse2026",
         "blade-auth: jeton-secret-2",
+        "lsjwtestmg3000001",
+        "MASTER_KEY=clemaitresse",
+        "POSTGRES_PASSWORD=motdebase",
+        "Cookie: __Host-mgc_session=jeton",
+        '"latitude": 44.8412',
     ],
 )
 def test_logs_hide_secrets(secret: str) -> None:
@@ -113,6 +118,16 @@ def test_logs_hide_sensitive_fields() -> None:
     entry = json.loads(format_log("x", password="abc", latitude=44.8, status=200))
     assert entry["password"] == entry["latitude"] == "[masqué]"
     assert entry["status"] == 200
+
+
+def test_logs_hide_nested_and_embedded_secrets() -> None:
+    line = format_log(
+        "postgresql://mgc:motdebase@db/x puis https://web.push.apple.com/abonnement-secret",
+        payload={"password": "abc", "items": [{"vin": "x", "note": "LSJWTESTMG3000001"}]},
+    )
+    for secret in ("motdebase", "abonnement-secret", "abc", "LSJWTESTMG3000001"):
+        assert secret not in line
+    assert "0123456789abcdef0" not in format_log("0123456789abcdef0")
 
 
 def test_saic_client_never_logs() -> None:
