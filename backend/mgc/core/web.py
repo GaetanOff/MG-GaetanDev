@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mgc.core.config import Settings
 from mgc.core.errors import NotFound
@@ -79,6 +80,49 @@ def _cache_control(path: str, status_code: int) -> str:
     return "no-cache"
 
 
+class BodyLimit:
+    """Compte les octets réellement reçus : l'en-tête annoncé peut mentir."""
+
+    def __init__(self, app: ASGIApp, headers: dict[str, str]) -> None:
+        self._app = app
+        self._headers = headers
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        received = 0
+
+        async def counted() -> Message:
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            # Le reste n'est pas lu : la demande s'arrête là, comme si le client était parti.
+            return {"type": "http.disconnect"} if received > MAX_BODY_BYTES else message
+
+        async def guarded(message: Message) -> None:
+            if received <= MAX_BODY_BYTES:
+                await send(message)
+
+        try:
+            await self._app(scope, counted, guarded)
+        except Exception:
+            if received <= MAX_BODY_BYTES:
+                raise
+        if received > MAX_BODY_BYTES:
+            response = _too_large()
+            response.headers.update(self._headers)
+            await response(scope, receive, send)
+
+
+def _too_large() -> JSONResponse:
+    return JSONResponse(
+        {"error": {"code": "too_large", "message": "La demande est trop volumineuse."}},
+        status_code=413,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def _is_too_large(request: Request) -> bool:
     length = request.headers.get("content-length")
     if length is None:
@@ -93,16 +137,14 @@ def install_web(app: FastAPI, settings: Settings) -> None:
     @app.middleware("http")
     async def protect(request: Request, call_next: RequestResponseEndpoint) -> Response:
         if _is_too_large(request):
-            response: Response = JSONResponse(
-                {"error": {"code": "too_large", "message": "La demande est trop volumineuse."}},
-                status_code=413,
-            )
+            response: Response = _too_large()
         else:
             response = await call_next(request)
         response.headers.update(headers)
         response.headers["Cache-Control"] = _cache_control(request.url.path, response.status_code)
         return response
 
+    app.add_middleware(BodyLimit, headers=headers)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     if settings.static_dir is not None:
         _serve_interface(app, settings.static_dir)

@@ -5,6 +5,7 @@ import json
 import logging
 import subprocess
 import sys
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
@@ -250,3 +251,20 @@ async def test_instance_lock_is_taken_back(
     assert await first.check_lock() is False
     await second.stop()
     await first.stop()
+
+
+async def test_body_is_measured_not_trusted(demo_settings: Settings) -> None:
+    """Un en-tête qui annonce 5 octets, suivi de 300 Ko."""
+    async with running_app(demo_settings) as client:
+        read = 0
+
+        async def chunks() -> AsyncIterator[bytes]:
+            nonlocal read
+            for _ in range(300):
+                read += 1024
+                yield b"x" * 1024
+
+        headers = {**WRITE_HEADERS, "Content-Length": "5", "Content-Type": "application/json"}
+        response = await client.post("/api/auth/login", content=chunks(), headers=headers)
+        assert response.status_code == 413
+        assert read < 80 * 1024
