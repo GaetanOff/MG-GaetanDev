@@ -346,6 +346,36 @@ async def test_old_state_confirms_nothing(
         assert values["locked"] is False
 
 
+async def test_database_outage_does_not_block_the_next_commands(
+    live_settings: Settings, gateway: FakeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        commands = services_of(client).commands
+        working = commands._sessions
+        uses = 0
+
+        def broken() -> Any:
+            nonlocal uses
+            uses += 1
+            if uses > 1:  # la base tombe juste après « envoyée »
+                raise ConnectionError("base coupée")
+            return working()
+
+        monkeypatch.setattr(commands, "_sessions", broken)
+        body = {"type": "lock", "confirmed": True, "idempotency_key": "base-coupee"}
+        lost = (await send(client, "POST", "/api/commands", body)).json()
+        task = next(iter(commands._tasks.values()))
+        assert task is not None
+        await task
+        monkeypatch.setattr(commands, "_sessions", working)
+
+        assert (await run_command(client, "lock"))["status"] == "confirmed"
+        command = (await client.get(f"/api/commands/{lost['id']}")).json()
+        assert command["status"] == "unconfirmed"
+
+
 async def test_refused_command_fails(live_settings: Settings, gateway: FakeGateway) -> None:
     async with running_app(live_settings) as client:
         await login_live(client, live_settings)

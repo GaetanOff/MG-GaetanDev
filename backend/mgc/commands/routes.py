@@ -6,10 +6,8 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 
 from mgc.auth.deps import CurrentUser, require_user
-from mgc.commands.models import Command
 from mgc.core.db import Db
 from mgc.core.errors import NotFound
 from mgc.services import AppServices
@@ -59,8 +57,8 @@ async def submit_command(
 
 
 @router.get("/{command_id}")
-async def read_command(command_id: uuid.UUID, db: Db) -> CommandOut:
-    command = await db.scalar(select(Command).where(Command.id == command_id))
+async def read_command(command_id: uuid.UUID, services: AppServices, db: Db) -> CommandOut:
+    command = await services.commands.read(db, command_id)
     if command is None:
         raise NotFound
     return CommandOut.model_validate(command)
