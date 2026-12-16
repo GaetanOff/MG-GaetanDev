@@ -133,7 +133,8 @@ def to_identity(vin: VinInfo) -> VehicleIdentity:
     return VehicleIdentity(
         vin=vin.vin,
         name=name,
-        model_year=(vin.modelYear or "").strip() or None,
+        # MG renvoie 2023 pour les MG3 Hybrid+ connues, même récentes : rien n'est affiché.
+        model_year=None if is_mg3 else (vin.modelYear or "").strip() or None,
         series=series or None,
         color=(vin.colorName or "").strip() or None,
         commands=tuple(commands),

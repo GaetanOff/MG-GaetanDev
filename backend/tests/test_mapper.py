@@ -151,6 +151,7 @@ def test_invalid_position_is_dropped(position: GpsPosition) -> None:
 def test_identity() -> None:
     identity = to_identity(vin_info())
     assert identity.name == "MG3 Hybrid+"
+    assert identity.model_year is None
     evidence = {c.type: c.evidence for c in identity.commands}
     assert evidence[CommandType.UNLOCK] is Evidence.REPORTED
     assert evidence[CommandType.CLIMATE_START] is Evidence.REPORTED
