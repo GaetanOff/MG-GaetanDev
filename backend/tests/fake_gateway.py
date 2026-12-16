@@ -124,6 +124,9 @@ class FakeGateway:
         self.refuse_message = "Request failed. Please check the vehicle status and try again.(255)"
         self.vehicle_answers = True
         self.ignore_commands = False
+        # La lecture directe rend un état ancien : (âge en secondes, valeurs d'alors).
+        self.stale_live: tuple[int, dict[str, Any]] | None = None
+        self.control_reply_empty = False
         self.down = False
         # Réponse brute (statut, corps, type) renvoyée à la place de toutes les autres.
         # L'heure du client est fausse : MG refuse tout en 403.
@@ -322,9 +325,14 @@ class FakeGateway:
 
     def _live(self) -> dict[str, Any]:
         self.live_reads += 1
+        status = self.status
         self.status_time = int(time.time())
+        if self.stale_live:
+            age, changes = self.stale_live
+            status = self.status | changes
+            self.status_time -= age
         return {
-            "basicVehicleStatus": self.status,
+            "basicVehicleStatus": status,
             "extendedVehicleStatus": {"alertDataSum": [0, 0, 0, 0]},
             "gpsPosition": self._gps(),
             "statusTime": self.status_time,
@@ -357,7 +365,7 @@ class FakeGateway:
                 case "32":
                     self.status["rmtHtdRrWndSt"] = params[23]
         return {
-            "basicVehicleStatus": dict(self.status),
+            "basicVehicleStatus": None if self.control_reply_empty else dict(self.status),
             "gpsPosition": self._gps(),
             "failureType": 0,
             "rvcReqSts": "AQ==",

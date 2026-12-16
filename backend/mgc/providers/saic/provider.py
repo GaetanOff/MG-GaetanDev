@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from saic_ismart_client_ng import SaicApi
 from saic_ismart_client_ng.api.vehicle import VehicleControlResp, VinInfo
@@ -22,6 +22,7 @@ from mgc.providers.base import (
     ProviderError,
     SessionInfo,
     VehicleProvider,
+    VehicleUnreachable,
 )
 from mgc.providers.saic.mapper import (
     ALARM_FAULT,
@@ -55,6 +56,9 @@ _TEMPERATURE_COLD = 2
 _TEMPERATURE_HOT = 14
 _SEAT_ON_LEVEL = 1
 _FAN_SETTLE_SECONDS = 3.0
+# Au-delà, MG a renvoyé un ancien état au lieu d'interroger la voiture. Même seuil que la
+# passerelle MQTT.
+_MAX_LIVE_AGE = timedelta(minutes=15)
 _MESSAGE_PAGE_SIZE = 10
 _MESSAGE_PAGES = 3
 
@@ -106,7 +110,7 @@ class SaicVehicleProvider(VehicleProvider):
         reply = await self._session.call(
             lambda api: api.get_vehicle_status(vin), user_initiated=user_initiated
         )
-        return to_status(
+        status = to_status(
             reply.basicVehicleStatus,
             reply.gpsPosition,
             reply.statusTime,
@@ -114,6 +118,9 @@ class SaicVehicleProvider(VehicleProvider):
             sensors=self._sensors,
             now=self._clock(),
         )
+        if self._clock() - status.captured_at > _MAX_LIVE_AGE:
+            raise VehicleUnreachable
+        return status
 
     async def execute(self, command: VehicleCommand, on_accepted: ProgressCallback) -> CommandReply:
         vin = await self._require_vin(user_initiated=True)

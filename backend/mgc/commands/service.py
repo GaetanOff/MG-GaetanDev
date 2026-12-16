@@ -9,7 +9,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +33,8 @@ from mgc.vehicle.service import VehicleService
 logger = logging.getLogger(__name__)
 
 VERIFY_DELAYS_SECONDS = (4.0, 8.0, 12.0)
+# La voiture date ses états à la seconde, avec sa propre horloge.
+_CLOCK_TOLERANCE = timedelta(seconds=30)
 
 _UNCONFIRMED = "La voiture n'a pas confirmé. Vérifiez son état avant de recommencer."
 _INTERRUPTED = "Le serveur a redémarré pendant la commande. Vérifiez l'état de la voiture."
@@ -167,8 +169,9 @@ class CommandService:
                 command_id, status=CommandStatus.PROCESSING, accepted_at=self._clock()
             )
 
+        sent_at = self._clock()
         try:
-            await self._update(command_id, status=CommandStatus.SENT, sent_at=self._clock())
+            await self._update(command_id, status=CommandStatus.SENT, sent_at=sent_at)
             replied = False
             try:
                 reply = await provider.execute(command, accepted)
@@ -183,16 +186,24 @@ class CommandService:
                     if matches_expectation(command, reply.status):
                         await self._finish(command_id, command, CommandStatus.CONFIRMED)
                         return
-            status = await self._verify(command, provider, replied=replied)
+            status = await self._verify(command, provider, sent_at=sent_at, replied=replied)
             await self._finish(command_id, command, status)
         except Exception:
             logger.exception("command_crashed", extra={"command": command.type})
             await self._finish(command_id, command, CommandStatus.UNCONFIRMED)
 
     async def _verify(
-        self, command: VehicleCommand, provider: VehicleProvider, *, replied: bool
+        self,
+        command: VehicleCommand,
+        provider: VehicleProvider,
+        *,
+        sent_at: datetime,
+        replied: bool,
     ) -> CommandStatus:
-        """Relit l'état jusqu'à le voir changer."""
+        """Relit l'état jusqu'à le voir changer.
+
+        MG renvoie parfois un état ancien : il ne prouve rien sur une commande plus récente.
+        """
         if command.type is CommandType.FIND_CAR:
             return CommandStatus.RECEIVED if replied else CommandStatus.UNCONFIRMED
         observable = False
@@ -203,6 +214,9 @@ class CommandService:
             except ProviderError:
                 continue
             await self._vehicles.record_status(status)
+            if status.captured_at < sent_at - _CLOCK_TOLERANCE:
+                observable = True
+                continue
             match = matches_expectation(command, status)
             if match:
                 return CommandStatus.CONFIRMED

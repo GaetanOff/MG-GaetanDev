@@ -328,6 +328,24 @@ async def test_command_is_never_sent_twice(live_settings: Settings, gateway: Fak
         assert unlock["status"] == "confirmed", "l'état relu le prouve"
 
 
+@pytest.mark.parametrize("age", [120, 7200])
+async def test_old_state_confirms_nothing(
+    live_settings: Settings, gateway: FakeGateway, age: int
+) -> None:
+    """L'ordre se perd et MG rend un état d'avant, où la voiture était verrouillée."""
+    async with running_app(live_settings) as client:
+        services_of(client).commands._verify_delays = (0.0, 0.0)
+        await login_live(client, live_settings)
+        gateway.status["lockStatus"] = 0
+        await connect_account(client)
+        gateway.ignore_commands = gateway.control_reply_empty = True
+        gateway.stale_live = (age, {"lockStatus": 1})
+        command = await run_command(client, "lock")
+        assert command["status"] != "confirmed"
+        values = (await client.get("/api/vehicle")).json()["vehicle"]["values"]
+        assert values["locked"] is False
+
+
 async def test_refused_command_fails(live_settings: Settings, gateway: FakeGateway) -> None:
     async with running_app(live_settings) as client:
         await login_live(client, live_settings)
