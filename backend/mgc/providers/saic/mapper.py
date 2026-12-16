@@ -171,6 +171,9 @@ def to_status(
     )
     window = [_open(v) if s else None for v, s in zip(windows, sensors.windows, strict=True)]
     latitude, longitude, position_at = _position(gps, now)
+    if latitude is not None and position_at is None:
+        # Le cache ne date pas la position : elle est celle du dernier contact avec la voiture.
+        position_at = captured_at
     tyre = partial(_tyre, bar_per_unit=sensors.tyre_bar_per_unit)
 
     return VehicleStatus(

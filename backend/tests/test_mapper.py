@@ -134,6 +134,13 @@ def test_position() -> None:
     assert (status.latitude, status.longitude) == (44.8412, -0.5695)
 
 
+def test_cached_position_is_dated_by_the_reading() -> None:
+    position = gps(44841200, -569500, status=None)
+    position.timeStamp = None
+    at = int(time.time()) - 3600
+    assert convert(position, at=at).position_at == datetime.fromtimestamp(at, tz=UTC)
+
+
 @pytest.mark.parametrize(
     "position", [gps(0, 0), gps(44841200, -569500, status=0), gps(144841200, -569500)]
 )
