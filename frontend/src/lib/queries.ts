@@ -25,6 +25,7 @@ import {
   type Trip,
   type User,
   del,
+  dropUnknown,
   get,
   isCommandActive,
   patch,
@@ -89,7 +90,7 @@ export function useUser() {
 export function useDashboard() {
   return useQuery({
     queryKey: keys.dashboard,
-    queryFn: async () => withField(await get<Dashboard>('/vehicle'), 'connection'),
+    queryFn: async () => dropUnknown(withField(await get<Dashboard>('/vehicle'), 'connection')),
     refetchInterval: ({ state }) => {
       const data = state.data
       const busy = data?.connection.status === 'syncing' || isCommandActive(data?.active_command)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { niceTicks } from '@/components/charts'
 import { connectionNotice } from '@/components/connection-status'
 import { describeOpenings } from '@/components/vehicle/body-map'
-import type { Command, CommandStatus, Connection } from '@/lib/api'
+import { type Command, type CommandStatus, type Connection, type Dashboard, dropUnknown } from '@/lib/api'
 import { commandOutcome, statusTone } from '@/lib/commands'
 import {
   formatAgo,
@@ -68,6 +68,14 @@ describe('ouvertures', () => {
     expect(describeOpenings({ ...closed, door_driver: true, boot: true }).text).toBe(
       'Porte conducteur et coffre ouverts',
     )
+  })
+})
+
+describe('valeurs inconnues', () => {
+  it('traite null comme une absence, jamais comme « faux »', () => {
+    const vehicle = { values: { locked: null, fuel_pct: 0, boot: false } }
+    const cleaned = dropUnknown({ vehicle } as unknown as Dashboard)
+    expect(cleaned.vehicle?.values).toEqual({ fuel_pct: 0, boot: false })
   })
 })
 

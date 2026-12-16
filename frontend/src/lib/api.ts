@@ -294,6 +294,14 @@ export function withField<T extends object>(payload: T, field: keyof T): T {
   return payload
 }
 
+/** Une valeur nulle et une valeur absente disent la même chose : la voiture ne la donne pas. */
+export function dropUnknown(dashboard: Dashboard): Dashboard {
+  const { vehicle } = dashboard
+  if (!vehicle) return dashboard
+  const known = Object.entries(vehicle.values ?? {}).filter(([, value]) => value != null)
+  return { ...dashboard, vehicle: { ...vehicle, values: Object.fromEntries(known) } }
+}
+
 export const get = <T>(path: string) => request<T>('GET', path)
 export const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body)
 export const put = <T>(path: string, body?: unknown) => request<T>('PUT', path, body)
