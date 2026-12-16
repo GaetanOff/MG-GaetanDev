@@ -60,6 +60,7 @@ class Notifier:
         self._sessions = sessions
         self._settings = settings
         self._tasks: set[asyncio.Task[int]] = set()
+        self._sending = asyncio.Lock()
 
     async def notify(
         self,
@@ -105,11 +106,13 @@ class Notifier:
 
     async def push(self, *, title: str, body: str, url: str, tag: str, urgent: bool = False) -> int:
         """Envoie à tous les appareils abonnés. Renvoie le nombre d'envois acceptés."""
-        async with self._sessions() as db:
-            subscriptions = (await db.scalars(select(PushSubscription))).all()
-            payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag})
-            expired = []
-            accepted = 0
+        payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag})
+        expired = []
+        accepted = 0
+        # Un envoi à la fois, sans connexion à la base : un service lent ne doit rien bloquer.
+        async with self._sending:
+            async with self._sessions() as db:
+                subscriptions = (await db.scalars(select(PushSubscription))).all()
             for subscription in subscriptions:
                 if not is_allowed_push_endpoint(subscription.endpoint):
                     expired.append(subscription.id)
@@ -119,7 +122,8 @@ class Notifier:
                     expired.append(subscription.id)
                 elif status is not None and status < 300:
                     accepted += 1
-            if expired:
+        if expired:
+            async with self._sessions() as db:
                 await db.execute(delete(PushSubscription).where(PushSubscription.id.in_(expired)))
                 await db.commit()
         return accepted

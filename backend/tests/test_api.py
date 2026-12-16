@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -731,3 +732,27 @@ async def test_health_sees_a_stopped_loop(demo_settings: Settings) -> None:
         services.engine = SimpleNamespace(connect=unreachable, dispose=services.engine.dispose)  # type: ignore[assignment]
         broken = await client.get("/api/health")
         assert (broken.status_code, broken.json()["status"]) == (503, "database_unavailable")
+
+
+async def test_slow_push_service_does_not_slow_the_api(
+    demo_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        notifier = services_of(client).notifier
+        async with services_of(client).sessions() as db:
+            user_id = await db.scalar(text("SELECT id FROM users"))
+            endpoint = "https://web.push.apple.com/lent"
+            db.add(PushSubscription(user_id=user_id, endpoint=endpoint, p256dh="a", auth="b"))
+            await db.commit()
+        monkeypatch.setattr(notifier, "_send", lambda *_: time.sleep(0.2) or 201)
+        burst = [
+            asyncio.create_task(notifier.push(title="a", body="b", url="/", tag="t"))
+            for _ in range(12)
+        ]
+        await asyncio.sleep(0.1)
+        started = time.perf_counter()
+        for _ in range(5):
+            assert (await client.get("/api/vehicle")).status_code == 200
+        assert time.perf_counter() - started < 1
+        assert await asyncio.gather(*burst) == [1] * 12
