@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getPushSupport } from '@/lib/push'
+import { readPushPayload } from '@/lib/push-payload'
 
 const subscription = {
   toJSON: () => ({ endpoint: 'https://web.push.apple.com/x', keys: { p256dh: 'a', auth: 'b' } }),
@@ -30,5 +31,21 @@ describe('abonnement aux notifications', () => {
     expect(await getPushSupport()).toBe('unconfirmed')
     install(null, 204)
     expect(await getPushSupport()).toBe('ready')
+  })
+})
+
+describe('contenu d’une notification', () => {
+  it('affiche toujours quelque chose', () => {
+    for (const text of [undefined, '', 'texte', '{}', 'null', '[1]', '{"title":""}']) {
+      const payload = readPushPayload(text)
+      expect(payload.title).toBe('MG Companion')
+      expect(payload.body).not.toBe('')
+    }
+    expect(readPushPayload('{"title":"A","body":"B","url":"/x","tag":"t"}')).toEqual({
+      title: 'A',
+      body: 'B',
+      url: '/x',
+      tag: 't',
+    })
   })
 })
