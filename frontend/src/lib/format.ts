@@ -24,10 +24,16 @@ const weekday = new Intl.DateTimeFormat('fr-FR', {
 const monthOnly = new Intl.DateTimeFormat('fr-FR', { month: 'short' })
 const longMonth = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' })
 
+/** Une date sans heure est un jour du calendrier. Le navigateur la lirait en UTC. */
+function toDate(iso: string): Date {
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  return day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])) : new Date(iso)
+}
+
 export const formatTime = (iso: string) => time.format(new Date(iso))
-export const formatShortDay = (iso: string) => shortDay.format(new Date(iso))
-export const formatMonth = (iso: string) => monthOnly.format(new Date(iso))
-export const formatLongMonth = (iso: string) => longMonth.format(new Date(iso))
+export const formatShortDay = (iso: string) => shortDay.format(toDate(iso))
+export const formatMonth = (iso: string) => monthOnly.format(toDate(iso))
+export const formatLongMonth = (iso: string) => longMonth.format(toDate(iso))
 export const formatDayMonth = (iso: string) => dayMonth.format(new Date(iso))
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())

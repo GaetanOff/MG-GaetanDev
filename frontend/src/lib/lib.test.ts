@@ -4,7 +4,14 @@ import { connectionNotice } from '@/components/connection-status'
 import { describeOpenings } from '@/components/vehicle/body-map'
 import type { Command, CommandStatus, Connection } from '@/lib/api'
 import { commandOutcome, statusTone } from '@/lib/commands'
-import { formatAgo, formatDay, formatKm, formatMoment } from '@/lib/format'
+import {
+  formatAgo,
+  formatDay,
+  formatKm,
+  formatLongMonth,
+  formatMoment,
+  formatShortDay,
+} from '@/lib/format'
 
 const now = new Date('2026-12-16T18:00:00')
 
@@ -13,6 +20,11 @@ describe('dates', () => {
     expect(formatDay('2026-12-15T23:50:00', now)).toBe('Hier')
     expect(formatDay('2026-12-16T00:05:00', now)).toBe("Aujourd'hui")
     expect(formatMoment('2026-12-12T08:05:00', now)).toBe('le 12 décembre à 08:05')
+  })
+
+  it('garde le jour du calendrier d’une date sans heure, quel que soit le fuseau', () => {
+    expect(formatShortDay('2026-11-17')).toBe('17 nov.')
+    expect(formatLongMonth('2025-12-01')).toBe('décembre 2025')
   })
 
   it('arrondit l’ancienneté vers le bas', () => {
