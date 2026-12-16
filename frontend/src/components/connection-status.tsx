@@ -23,14 +23,14 @@ const DOTS: Record<Connection['status'], string> = {
 }
 
 /** Date affichée : celle du relevé de la voiture, pas celle de la dernière requête. */
-export function ConnectionStatus({ connection }: { connection: Connection }) {
+export function ConnectionStatus({ connection, lost }: { connection: Connection; lost: boolean }) {
   const { status, captured_at } = connection
   return (
     <p role="status" className="flex min-w-0 items-center gap-2 text-sm">
-      <span aria-hidden className={clsx('size-2 shrink-0 rounded-full', DOTS[status])} />
+      <span aria-hidden className={clsx('size-2 shrink-0 rounded-full', lost ? 'bg-muted' : DOTS[status])} />
       <span className="truncate">
-        {LABELS[status]}
-        {captured_at && status !== 'syncing' && (
+        {lost ? 'Serveur injoignable' : LABELS[status]}
+        {captured_at && (lost || status !== 'syncing') && (
           <span className="text-muted"> · {formatAgo(captured_at)}</span>
         )}
       </span>

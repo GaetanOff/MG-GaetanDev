@@ -12,6 +12,7 @@ import { VehicleStage } from '@/components/vehicle/vehicle-stage'
 import type { ClimateState, Dashboard, Vehicle } from '@/lib/api'
 import { useCommandCenter } from '@/lib/command-center'
 import { formatAgo, formatInt, formatMoment, formatTenth } from '@/lib/format'
+import { useServerLink } from '@/lib/freshness'
 import { useAppConfig, useDashboard, usePreferences } from '@/lib/queries'
 
 const CLIMATE: Record<ClimateState, string> = {
@@ -30,11 +31,12 @@ export function DashboardPage() {
 
 function DashboardView({ dashboard: { connection, vehicle } }: { dashboard: Dashboard }) {
   const { flash } = useCommandCenter()
+  const { lost } = useServerLink()
   if (!vehicle) return <NoVehicle dashboard={connection} />
 
   const notice = connectionNotice(connection)
   const { locked, climate } = vehicle.values
-  const dimmed = connection.status === 'unavailable' || connection.status === 'error'
+  const dimmed = lost || connection.status === 'unavailable' || connection.status === 'error'
 
   return (
     <>

@@ -58,3 +58,24 @@ test('une commande jamais reçue est annoncée comme telle, et n’est pas renvo
   await expect(page.getByText('Déverrouillage : commande non envoyée')).toBeVisible()
   await expect(page.getByText('Verrouillée', { exact: true })).toBeVisible()
 })
+
+for (const [name, answer] of [
+  ['réseau coupé', null],
+  ['page d’erreur du proxy', { status: 502, contentType: 'text/html', body: '<h1>Bad Gateway</h1>' }],
+] as const) {
+  test(`serveur injoignable (${name}) : l’écran le dit et ne reste pas « Connectée »`, async ({
+    page,
+  }) => {
+    await page.clock.install()
+    await page.reload()
+    const status = page.getByRole('banner').getByRole('status')
+    await expect(status).toContainText('Connectée')
+    await page.route(API, (route) => (answer ? route.fulfill(answer) : route.abort()))
+    for (let minute = 0; minute < 10; minute += 1) await page.clock.runFor(60_000)
+    await expect(status).toContainText('Serveur injoignable')
+    await expect(page.getByText(/reçues il y a \d+ min et ont pu changer/)).toBeVisible()
+    await page.unroute(API)
+    await page.clock.runFor(70_000)
+    await expect(status).toContainText('Connectée')
+  })
+}

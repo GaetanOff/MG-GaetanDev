@@ -1,7 +1,6 @@
-import { onlineManager } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { ChartNoAxesColumn, History, KeyRound, MapPin, RotateCw, Settings } from 'lucide-react'
-import { Suspense, useSyncExternalStore } from 'react'
+import { Suspense } from 'react'
 import { NavLink, Outlet, ScrollRestoration } from 'react-router'
 import { toast } from 'sonner'
 import { CommandTracker } from '@/components/command-tracker'
@@ -10,6 +9,8 @@ import { NotificationsButton } from '@/components/notifications'
 import { IconButton } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/states'
 import type { User } from '@/lib/api'
+import { formatAgo } from '@/lib/format'
+import { useServerLink } from '@/lib/freshness'
 import { useDashboard, useRefreshVehicle } from '@/lib/queries'
 
 function CarIcon({ className }: { className?: string }) {
@@ -37,14 +38,8 @@ const NAV = [
   { to: '/historique', label: 'Historique', icon: History },
 ]
 
-const useOnline = () =>
-  useSyncExternalStore(
-    (notify) => onlineManager.subscribe(notify),
-    () => onlineManager.isOnline(),
-  )
-
 export function Shell({ user }: { user: User }) {
-  const online = useOnline()
+  const { lost, receivedAt } = useServerLink()
   return (
     <div className="min-h-dvh lg:pl-56">
       <a
@@ -60,9 +55,11 @@ export function Shell({ user }: { user: User }) {
           <strong className="font-medium text-text">Mode démo.</strong> Voiture et données fictives.
         </p>
       )}
-      {!online && (
+      {lost && (
         <p role="status" className="page-x bg-raised py-1.5 text-center text-xs text-warn">
-          Hors ligne. Les données affichées sont les dernières reçues.
+          Votre serveur est injoignable.
+          {receivedAt > 0 &&
+            ` Ces données ont été reçues ${formatAgo(new Date(receivedAt).toISOString())} et ont pu changer.`}
         </p>
       )}
       <main
@@ -82,6 +79,7 @@ export function Shell({ user }: { user: User }) {
 
 function Header() {
   const { data } = useDashboard()
+  const { lost } = useServerLink()
   const refresh = useRefreshVehicle()
   const syncing = refresh.isPending || data?.connection.status === 'syncing'
   const canRefresh = data && data.connection.status !== 'not_configured'
@@ -89,7 +87,7 @@ function Header() {
   return (
     <header className="sticky top-0 z-20 bg-bg/92 pt-[var(--safe-top)] backdrop-blur-sm">
       <div className="page-x mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 lg:h-16 lg:px-12">
-        {data ? <ConnectionStatus connection={data.connection} /> : <span />}
+        {data ? <ConnectionStatus connection={data.connection} lost={lost} /> : <span />}
         <div className="-mr-2.5 flex">
           {canRefresh && (
             <IconButton
