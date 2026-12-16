@@ -36,6 +36,11 @@ NOT_AVAILABLE = -128
 _INVALID_TIMESTAMPS = frozenset({0, 2147483647})
 _CLOCK_SKEW = timedelta(minutes=10)
 
+# Compteur au maximum de ses 16 bits, et valeurs qu'aucune voiture n'atteint : la lecture est
+# fausse, ou le champ saturé. Le kilométrage est alors inconnu.
+_ODOMETER_SATURATED = 65535
+_ODOMETER_MAX = 10_000_000
+
 MG3_SERIES = "ZP22"
 
 # Types d'alerte du protocole MG : 0 anomalie, 1 déplacement, 2 zone, 3 démarrage.
@@ -148,9 +153,13 @@ def to_status(
     if basic is None:
         raise EmptyStatus
     captured_at = _timestamp(status_time, now)
-    odometer = _scaled(basic.mileage, 10, minimum=1)
-    if captured_at is None or odometer is None:
+    if captured_at is None or basic.mileage is None or basic.mileage < 1:
         raise EmptyStatus
+    odometer = (
+        _scaled(basic.mileage, 10, minimum=1, maximum=_ODOMETER_MAX)
+        if basic.mileage != _ODOMETER_SATURATED
+        else None
+    )
 
     doors = (basic.driverDoor, basic.passengerDoor, basic.rearLeftDoor, basic.rearRightDoor)
     door = [_open(v) if s else None for v, s in zip(doors, sensors.doors, strict=True)]

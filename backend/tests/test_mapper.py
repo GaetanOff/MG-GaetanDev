@@ -111,6 +111,14 @@ def test_impossible_date_is_rejected(timestamp: int) -> None:
         convert(at=timestamp)
 
 
+@pytest.mark.parametrize("mileage", [65535, 16_777_215, 2**31 - 2])
+def test_impossible_odometer_is_unknown(mileage: int) -> None:
+    """Le reste du relevé, dont le verrouillage, garde sa valeur."""
+    status = convert(mileage=mileage)
+    assert status.odometer_km is None
+    assert status.locked is True
+
+
 def test_slight_clock_skew_is_tolerated() -> None:
     ahead = NOW + timedelta(minutes=2)
     assert convert(at=int(ahead.timestamp())).captured_at <= NOW

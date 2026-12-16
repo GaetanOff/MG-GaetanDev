@@ -439,6 +439,51 @@ async def test_partial_cache_keeps_known_doors(
         assert trips[0]["consumption"] is None
 
 
+async def read_again(client: httpx.AsyncClient) -> dict[str, Any]:
+    await asyncio.sleep(1.05)  # MG date à la seconde
+    await services_of(client).vehicles.sync(live=True, user_initiated=True)
+    vehicle: dict[str, Any] = (await client.get("/api/vehicle")).json()["vehicle"]["values"]
+    return vehicle
+
+
+@pytest.mark.parametrize("wrong", [65535, 999_990])
+async def test_one_wrong_odometer_does_not_freeze_the_car(
+    live_settings: Settings, gateway: FakeGateway, wrong: int
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        real = gateway.status["mileage"]
+        gateway.status |= {"mileage": wrong, "fuelLevelPrc": 0}
+        values = await read_again(client)
+        assert (values["odometer_km"], values["fuel_pct"]) == (real / 10, 76)
+
+        gateway.status |= {"mileage": real + 50, "fuelLevelPrc": 75, "lockStatus": 0}
+        values = await read_again(client)
+        assert values["odometer_km"] == (real + 50) / 10
+        assert values["locked"] is False
+        trips = (await client.get("/api/trips")).json()
+        assert [t["distance_km"] for t in trips] == [5.0], "aucun trajet fantôme"
+
+
+async def test_repeated_odometer_becomes_the_reference(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    """La toute première lecture était fausse : les suivantes doivent finir par l'emporter."""
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        real = gateway.status["mileage"]
+        gateway.status["mileage"] = 900_000
+        await connect_account(client)
+        gateway.status |= {"mileage": real, "lockStatus": 0}
+        values = await read_again(client)
+        assert values["locked"] is False, "l'état suit déjà"
+        for _ in range(2):
+            values = await read_again(client)
+        assert values["odometer_km"] == real / 10
+        assert (await client.get("/api/trips")).json() == []
+
+
 async def test_restart_keeps_account_and_closes_pending_commands(
     live_settings: Settings, gateway: FakeGateway
 ) -> None:
