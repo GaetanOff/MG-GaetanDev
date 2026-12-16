@@ -2,10 +2,17 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/controls'
+import { useTurnstile } from '@/components/turnstile'
 import { LoadError } from '@/components/ui/states'
 import { VehicleStage } from '@/components/vehicle/vehicle-stage'
 import { type AppMode, type User, get, post } from '@/lib/api'
 import { keys } from '@/lib/queries'
+
+interface AuthStatus {
+  mode: AppMode
+  has_user: boolean
+  turnstile_site_key: string | null
+}
 
 export function LoginPage() {
   const client = useQueryClient()
@@ -16,7 +23,7 @@ export function LoginPage() {
 
   const { data, error, refetch } = useQuery({
     queryKey: ['auth-status'],
-    queryFn: () => get<{ mode: AppMode; has_user: boolean }>('/auth/status'),
+    queryFn: () => get<AuthStatus>('/auth/status'),
   })
 
   return (
@@ -29,9 +36,9 @@ export function LoginPage() {
           {error ? (
             <LoadError error={error} onRetry={() => refetch()} />
           ) : !data ? null : data.mode === 'demo' ? (
-            <DemoEntry />
+            <DemoEntry siteKey={data.turnstile_site_key} />
           ) : data.has_user ? (
-            <LoginForm />
+            <LoginForm siteKey={data.turnstile_site_key} />
           ) : (
             <FirstRun />
           )}
@@ -41,25 +48,28 @@ export function LoginPage() {
   )
 }
 
-function useSignIn() {
+function useSignIn(siteKey: string | null) {
   const client = useQueryClient()
+  const turnstile = useTurnstile(siteKey)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
-  const signIn = async (path: string, body?: unknown) => {
+  const signIn = async (path: string, body: object = {}) => {
     setPending(true)
     setError(null)
     try {
-      client.setQueryData(keys.user, await post<User>(path, body))
+      const user = await post<User>(path, { ...body, ...turnstile.payload })
+      client.setQueryData(keys.user, user)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'La connexion a échoué.')
       setPending(false)
+      turnstile.reset()
     }
   }
-  return { signIn, error, pending }
+  return { signIn, error, pending, turnstile }
 }
 
-function LoginForm() {
-  const { signIn, error, pending } = useSignIn()
+function LoginForm({ siteKey }: { siteKey: string | null }) {
+  const { signIn, error, pending, turnstile } = useSignIn(siteKey)
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -87,15 +97,22 @@ function LoginForm() {
           {error}
         </p>
       )}
-      <Button type="submit" variant="primary" pending={pending} className="mt-2">
+      {turnstile.widget}
+      <Button
+        type="submit"
+        variant="primary"
+        pending={pending}
+        disabled={!turnstile.ready}
+        className="mt-2"
+      >
         Se connecter
       </Button>
     </form>
   )
 }
 
-function DemoEntry() {
-  const { signIn, error, pending } = useSignIn()
+function DemoEntry({ siteKey }: { siteKey: string | null }) {
+  const { signIn, error, pending, turnstile } = useSignIn(siteKey)
   return (
     <>
       <p className="text-muted">
@@ -107,10 +124,12 @@ function DemoEntry() {
           {error}
         </p>
       )}
+      {turnstile.widget && <div className="mt-6">{turnstile.widget}</div>}
       <Button
         variant="primary"
         className="mt-6 w-full"
         pending={pending}
+        disabled={!turnstile.ready}
         onClick={() => signIn('/auth/demo')}
       >
         Ouvrir la démo

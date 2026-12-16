@@ -26,6 +26,8 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('chaque page s’affiche sans erreur, sans débordement et reste accessible', async ({ page }) => {
+  // Six pages analysées une à une : long sur une machine chargée.
+  test.slow()
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   for (const [path, title] of PAGES) {

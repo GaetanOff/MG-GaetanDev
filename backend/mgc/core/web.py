@@ -19,6 +19,7 @@ from mgc.core.config import Settings
 from mgc.core.errors import NotFound
 
 MAX_BODY_BYTES = 64 * 1024
+_TURNSTILE = "https://challenges.cloudflare.com"
 _IMMUTABLE = "public, max-age=31536000, immutable"
 
 # Python lit ces types dans le système, qui se trompe parfois (Windows) ou les ignore (Linux).
@@ -40,9 +41,12 @@ def _origin(url: str) -> str:
 
 def security_headers(settings: Settings) -> dict[str, str]:
     tiles = _origin(settings.map_style_url)
+    turnstile = settings.turnstile_site_key is not None
     policy = {
         "default-src": "'self'",
-        "script-src": "'self'",
+        # Turnstile est le seul script tiers, chargé sur la page de connexion s'il est activé.
+        "script-src": f"'self' {_TURNSTILE}" if turnstile else "'self'",
+        "frame-src": _TURNSTILE if turnstile else "'none'",
         # Les animations et les graphiques posent des styles en ligne.
         "style-src": "'self' 'unsafe-inline'",
         "img-src": f"'self' data: blob: {tiles}",

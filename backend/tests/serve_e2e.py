@@ -17,7 +17,7 @@ from mgc.core.config import AppMode, Settings
 from mgc.core.crypto import generate_master_key
 from mgc.main import create_app
 from tests.conftest import fresh_database
-from tests.fake_gateway import FakeGateway
+from tests.fake_gateway import TURNSTILE_SECRET, FakeGateway
 
 PORTS = {AppMode.DEMO: 4173, AppMode.LIVE: 4174}
 INTERFACE = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -34,7 +34,13 @@ def main() -> None:
     if mode is AppMode.LIVE:
         gateway = FakeGateway()
         gateway.start()
-        options = {"master_key": generate_master_key(), "saic_base_uri": gateway.base_uri}
+        options = {
+            "master_key": generate_master_key(),
+            "saic_base_uri": gateway.base_uri,
+            "turnstile_site_key": "cle-publique-de-test",
+            "turnstile_secret_key": TURNSTILE_SECRET,
+            "turnstile_verify_url": gateway.turnstile_url,
+        }
     settings = Settings(
         _env_file=None,
         app_mode=mode,

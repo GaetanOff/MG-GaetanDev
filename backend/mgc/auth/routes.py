@@ -34,9 +34,13 @@ demo_router = APIRouter(prefix="/api/auth", tags=["auth"])
 Password = Annotated[SecretStr, Field(min_length=1, max_length=256)]
 
 
-class LoginIn(BaseModel):
+class TurnstileIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    turnstile_token: Annotated[str | None, Field(max_length=2048)] = None
+
+
+class LoginIn(TurnstileIn):
     email: Annotated[str, Field(min_length=3, max_length=254)]
     password: Password
 
@@ -56,12 +60,17 @@ class UserOut(BaseModel):
 class StatusOut(BaseModel):
     mode: AppMode
     has_user: bool
+    turnstile_site_key: str | None
 
 
 @router.get("/status")
 async def read_status(services: AppServices, db: Db) -> StatusOut:
     """Ce que l'écran de connexion doit savoir avant toute session."""
-    return StatusOut(mode=services.settings.app_mode, has_user=await has_user(db))
+    return StatusOut(
+        mode=services.settings.app_mode,
+        has_user=await has_user(db),
+        turnstile_site_key=services.settings.turnstile_site_key,
+    )
 
 
 @router.post("/login")
@@ -70,6 +79,8 @@ async def login(
 ) -> UserOut:
     account_key = f"account:{normalize_email(body.email)}"
     services.login_limiter_ip.check(client_ip(request))
+    # Avant le compteur du compte : un robot ne doit pas pouvoir bloquer la connexion d'autrui.
+    await services.turnstile.verify(body.turnstile_token)
     services.login_limiter_account.check(account_key)
     user = await authenticate(db, body.email, body.password.get_secret_value())
     services.login_limiter_account.reset(account_key)
@@ -108,10 +119,15 @@ async def update_password(
 
 @demo_router.post("/demo")
 async def demo_login(
-    request: Request, response: Response, services: AppServices, db: Db
+    request: Request,
+    response: Response,
+    services: AppServices,
+    db: Db,
+    body: TurnstileIn | None = None,
 ) -> UserOut:
     """Ouvre la démonstration sans mot de passe. Route absente du mode live."""
     services.login_limiter_ip.check(client_ip(request))
+    await services.turnstile.verify(body.turnstile_token if body else None)
     user = await db.scalar(select(User).order_by(User.created_at).limit(1))
     if user is None:
         raise NotFound

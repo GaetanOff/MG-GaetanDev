@@ -11,6 +11,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from mgc.auth.models import User
+from mgc.auth.turnstile import Turnstile
 from mgc.commands.service import CommandService
 from mgc.core.config import AppMode, Settings
 from mgc.core.crypto import SecretBox
@@ -43,6 +44,7 @@ class Services:
         self.sessions = build_session_factory(self.engine)
         self.secret_box = SecretBox(settings.master_key_bytes) if settings.master_key else None
         self.notifier = Notifier(self.sessions, settings)
+        self.turnstile = Turnstile(settings)
         self.vehicles = VehicleService(self.sessions, settings, self.notifier)
         self.commands = CommandService(self.sessions, self.vehicles, self.notifier)
         self.scheduler = SyncScheduler(self.vehicles)
@@ -76,6 +78,7 @@ class Services:
         await self.scheduler.stop()
         await self.commands.shutdown()
         await self.vehicles.shutdown()
+        await self.turnstile.close()
         if self._lock_connection is not None:
             await self._lock_connection.close()
         await self.engine.dispose()

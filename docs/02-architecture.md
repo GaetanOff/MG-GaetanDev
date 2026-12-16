@@ -107,13 +107,17 @@ L'historique commence à la première synchronisation. Rien n'est reconstitué a
 | Vol des identifiants MG | AES-256-GCM, clé hors de la base, jamais renvoyés au navigateur |
 | Vol de session | Jeton aléatoire de 256 bits, seul son SHA-256 est stocké, cookie `__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict` |
 | CSRF | `SameSite=Strict`, contrôle de `Origin` et en-tête dédié obligatoire |
-| Force brute | Argon2id, limitation par IP et par compte |
+| Force brute | Argon2id, limitation par IP et par compte, Cloudflare Turnstile en option |
 | Commande non voulue | Session obligatoire, confirmation exigée aussi côté serveur, limitation de débit |
 | Fuite dans les journaux | Journaux du client SAIC coupés, filtre de masquage global |
-| Injection de script | CSP stricte, aucun script tiers |
+| Injection de script | CSP stricte. Seul script tiers : Turnstile, s'il est activé, sur la page de connexion |
 | Requêtes vers des hôtes arbitraires | Abonnements push limités aux services d'Apple, Google, Mozilla et Microsoft |
 
 Les jetons MG restent en mémoire. Un redémarrage entraîne une reconnexion.
+
+Turnstile est vérifié par le serveur avant le compteur d'essais du compte : sans jeton valide, un robot
+ne peut ni deviner le mot de passe, ni bloquer votre connexion en multipliant les échecs. Si Cloudflare ne
+répond pas, les nouvelles connexions sont refusées ; les sessions ouvertes continuent.
 
 ## Risques acceptés
 

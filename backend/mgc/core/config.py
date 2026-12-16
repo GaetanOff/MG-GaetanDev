@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     # Interface compilée. Absente en développement, où Vite la sert.
     static_dir: Path | None = None
 
+    # Anti-robot de la page de connexion. Actif si les deux clés sont présentes.
+    turnstile_site_key: str | None = None
+    turnstile_secret_key: SecretStr | None = None
+    turnstile_verify_url: str = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+
     vapid_public_key: str | None = None
     vapid_private_key: SecretStr | None = None
     vapid_subject: str | None = None
@@ -85,6 +90,13 @@ class Settings(BaseSettings):
                 raise ValueError("PUBLIC_ORIGIN doit être en https en mode live")
         if self.master_key is not None:
             _ = self.master_key_bytes
+        return self
+
+    @model_validator(mode="after")
+    def _check_turnstile(self) -> Self:
+        # Une seule clé : la page afficherait un contrôle que personne ne vérifie, ou l'inverse.
+        if bool(self.turnstile_site_key) != bool(self.turnstile_secret_key):
+            raise ValueError("TURNSTILE_SITE_KEY et TURNSTILE_SECRET_KEY vont ensemble")
         return self
 
     @property

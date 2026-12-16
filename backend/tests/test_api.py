@@ -228,7 +228,11 @@ async def connect_account(client: httpx.AsyncClient) -> dict[str, Any]:
 
 async def test_live_login(live_settings: Settings) -> None:
     async with running_app(live_settings) as client:
-        assert (await client.get("/api/auth/status")).json() == {"mode": "live", "has_user": False}
+        assert (await client.get("/api/auth/status")).json() == {
+            "mode": "live",
+            "has_user": False,
+            "turnstile_site_key": None,
+        }
         assert (await send(client, "POST", "/api/auth/demo")).status_code == 404
         await login_live(client, live_settings)
         assert (await client.get("/api/vehicle")).json()["connection"]["status"] == "not_configured"

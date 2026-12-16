@@ -30,6 +30,7 @@ TENANT = "459771"
 VIN = "LSJWTESTMG3000001"
 USERNAME = "conducteur@example.com"
 PASSWORD = "MotDePasse2026"
+TURNSTILE_SECRET = "cle-secrete-turnstile"
 
 # Relevé public d'une MG3 Hybrid+ (docs/01), position et VIN remplacés.
 MG3_STATUS: dict[str, Any] = {
@@ -102,6 +103,7 @@ class FakeGateway:
             probe.bind(("127.0.0.1", 0))
             self.port: int = probe.getsockname()[1]
         self.base_uri = f"http://127.0.0.1:{self.port}/api.app/v1/"
+        self.turnstile_url = f"http://127.0.0.1:{self.port}/turnstile/siteverify"
         self._server = uvicorn.Server(
             uvicorn.Config(self._build(), port=self.port, log_level="critical", lifespan="off")
         )
@@ -122,6 +124,8 @@ class FakeGateway:
         self.vehicle_answers = True
         self.ignore_commands = False
         self.down = False
+        self.turnstile_down = False
+        self.spent_tokens: set[str] = set()
         self.messages: list[dict[str, Any]] = []
         self.message_reads = 0
         self.message_writes = 0
@@ -174,7 +178,26 @@ class FakeGateway:
         async def handle(path: str, request: Request) -> Response:
             return await self._handle(path, request)
 
+        @app.post("/turnstile/siteverify")
+        async def siteverify(request: Request) -> Response:
+            return self._siteverify(await request.json())
+
         return app
+
+    def _siteverify(self, body: dict[str, str]) -> Response:
+        if self.turnstile_down:
+            return Response("Bad Gateway", status_code=502)
+        token = body["response"]
+        error = None
+        if body["secret"] != TURNSTILE_SECRET:
+            error = "invalid-input-secret"
+        elif not token.startswith("jeton-"):
+            error = "invalid-input-response"
+        elif token in self.spent_tokens:
+            error = "timeout-or-duplicate"
+        self.spent_tokens.add(token)
+        result = {"success": error is None, "error-codes": [error] if error else []}
+        return Response(json.dumps(result), media_type="application/json")
 
     async def _handle(self, path: str, request: Request) -> Response:
         if self.down:

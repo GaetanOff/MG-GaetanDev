@@ -1,5 +1,32 @@
 import { expect, test } from '@playwright/test'
 
+// Remplace le script de Cloudflare. Il délivre des jetons que le serveur de test n'accepte
+// qu'une fois, comme les vrais.
+const TURNSTILE_STUB = `
+  window.turnstile = {
+    render(container, options) {
+      container.textContent = 'Vérification simulée'
+      setTimeout(() => options.callback('jeton-' + crypto.randomUUID()), 300)
+      return 'widget'
+    },
+    remove() {},
+  }
+`
+
+test.beforeEach(async ({ page }) => {
+  await page.route('https://challenges.cloudflare.com/**', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: TURNSTILE_STUB }),
+  )
+})
+
+test('sans Turnstile, la connexion reste fermée et le dit', async ({ page }) => {
+  await page.unroute('https://challenges.cloudflare.com/**')
+  await page.route('https://challenges.cloudflare.com/**', (route) => route.abort())
+  await page.goto('/')
+  await expect(page.getByText('La vérification anti-robot ne se charge pas.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Se connecter' })).toBeDisabled()
+})
+
 // Mode réel, relié à la passerelle MG simulée de backend/tests/fake_gateway.py.
 test('du premier accès à la première commande', async ({ page }) => {
   await page.goto('/')
@@ -20,7 +47,8 @@ test('du premier accès à la première commande', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('MG refuse ces identifiants')
   await page.getByLabel('Mot de passe MG').fill('MotDePasse2026')
   await page.getByRole('button', { name: 'Relier le compte' }).click()
-  await expect(page.getByText('co•••@example.com')).toBeVisible()
+  // Connexion à MG puis lecture du véhicule : plusieurs allers-retours.
+  await expect(page.getByText('co•••@example.com')).toBeVisible({ timeout: 30_000 })
 
   await page.getByRole('link', { name: 'Voiture', exact: true }).click()
   await expect(page.getByText('643', { exact: true })).toBeVisible()
