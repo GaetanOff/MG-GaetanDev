@@ -15,6 +15,7 @@ from mgc.auth.models import User, UserSession
 from mgc.core.config import Settings
 from mgc.core.crypto import sha256_hex
 from mgc.core.errors import AppError, TooManyRequests
+from mgc.notifications.models import PushSubscription
 
 MIN_PASSWORD_LENGTH = 12
 _TOUCH_INTERVAL = timedelta(minutes=10)
@@ -87,7 +88,25 @@ async def has_user(db: AsyncSession) -> bool:
     return bool(await db.scalar(select(func.count()).select_from(User)))
 
 
-async def open_session(db: AsyncSession, user: User, settings: Settings, now: datetime) -> str:
+_DEVICES = (
+    ("iphone", "iPhone"),
+    ("ipad", "iPad"),
+    ("android", "Android"),
+    ("windows", "Windows"),
+    ("macintosh", "Mac"),
+    ("linux", "Linux"),
+)
+
+
+def device_name(user_agent: str | None) -> str:
+    """Type d'appareil. Le reste de l'en-tête n'est pas conservé."""
+    agent = (user_agent or "").lower()
+    return next((name for mark, name in _DEVICES if mark in agent), "Appareil inconnu")
+
+
+async def open_session(
+    db: AsyncSession, user: User, settings: Settings, now: datetime, *, user_agent: str | None
+) -> str:
     """Crée une session et renvoie son jeton. Seule son empreinte est stockée."""
     await db.execute(delete(UserSession).where(UserSession.expires_at <= now))
     token = secrets.token_urlsafe(32)
@@ -98,6 +117,7 @@ async def open_session(db: AsyncSession, user: User, settings: Settings, now: da
             created_at=now,
             last_seen_at=now,
             expires_at=now + timedelta(days=settings.session_idle_days),
+            device=device_name(user_agent),
         )
     )
     await db.commit()
@@ -139,7 +159,20 @@ async def change_password(
     if not await _compute(verify_password, user.password_hash, current):
         raise WrongCredentials("Le mot de passe actuel est incorrect.")
     user.password_hash = await _compute(hash_password, new)
+    await close_other_sessions(db, session)
+
+
+async def close_other_sessions(db: AsyncSession, session: UserSession) -> None:
+    """Déconnecte les autres appareils, et coupe leurs notifications."""
     await db.execute(
-        delete(UserSession).where(UserSession.user_id == user.id, UserSession.id != session.id)
+        delete(UserSession).where(
+            UserSession.user_id == session.user_id, UserSession.id != session.id
+        )
+    )
+    # Abonnements d'avant leur rattachement à une session : l'appareil se réabonne à l'ouverture.
+    await db.execute(
+        delete(PushSubscription).where(
+            PushSubscription.user_id == session.user_id, PushSubscription.session_id.is_(None)
+        )
     )
     await db.commit()

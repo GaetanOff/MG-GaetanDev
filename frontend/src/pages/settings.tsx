@@ -7,7 +7,7 @@ import { Field, SwitchRow } from '@/components/ui/controls'
 import { Sheet } from '@/components/ui/sheet'
 import { PageTitle, SectionTitle, Skeleton } from '@/components/ui/states'
 import { type AlarmSwitches, type Preferences, type User, post } from '@/lib/api'
-import { formatDayMonth } from '@/lib/format'
+import { formatDayMonth, formatMoment } from '@/lib/format'
 import {
   type PushSupport,
   getPushSupport,
@@ -21,6 +21,8 @@ import {
   useConnectSaic,
   useDashboard,
   useDemoScenario,
+  useDeviceSessions,
+  useDisconnectDevice,
   useEnableAlarms,
   useForgetSaic,
   usePreferences,
@@ -470,10 +472,52 @@ function AccountSection({ user }: { user: User }) {
         )}
         <Button onClick={logout}>Se déconnecter</Button>
       </div>
+      {user.mode === 'live' && <Devices />}
       <Sheet open={changing} onOpenChange={setChanging} title="Changer le mot de passe">
         <PasswordForm onDone={() => setChanging(false)} />
       </Sheet>
     </Section>
+  )
+}
+
+function Devices() {
+  const { data } = useDeviceSessions()
+  const disconnect = useDisconnectDevice()
+  if (!data) return null
+  return (
+    <div className="mt-7">
+      <h3 className="font-medium">Appareils connectés</h3>
+      <p className="mt-0.5 text-sm text-muted">
+        Déconnecter un appareil perdu coupe aussi ses notifications.
+      </p>
+      <ul className="mt-2 divide-y divide-line">
+        {data.map((session) => (
+          <li key={session.id} className="flex items-center justify-between gap-4 py-3">
+            <span>
+              {session.device}
+              <span className="block text-sm text-muted">
+                {session.current ? 'Cet appareil' : `Vu ${formatMoment(session.last_seen_at)}`}
+                {session.notifications && ' · reçoit les alertes'}
+              </span>
+            </span>
+            {!session.current && (
+              <Button
+                aria-label={`Déconnecter ${session.device}`}
+                disabled={disconnect.isPending}
+                onClick={() =>
+                  disconnect.mutate(session.id, {
+                    onSuccess: () => toast.success('Appareil déconnecté.'),
+                    onError: (error) => toast.error(message(error)),
+                  })
+                }
+              >
+                Déconnecter
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 

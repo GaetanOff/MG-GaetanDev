@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import uuid
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from mgc.auth.deps import (
     CurrentAuth,
@@ -14,10 +16,11 @@ from mgc.auth.deps import (
     cookie_name,
     set_session_cookie,
 )
-from mgc.auth.models import User
+from mgc.auth.models import User, UserSession
 from mgc.auth.service import (
     authenticate,
     change_password,
+    close_other_sessions,
     close_session,
     has_user,
     normalize_email,
@@ -26,6 +29,7 @@ from mgc.auth.service import (
 from mgc.core.config import AppMode
 from mgc.core.db import Db, utcnow
 from mgc.core.errors import NotFound
+from mgc.notifications.models import PushSubscription
 from mgc.services import AppServices
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -87,7 +91,9 @@ async def login(
     user = await authenticate(db, body.email, body.password.get_secret_value())
     services.login_limiter_account.reset(account_key)
     services.login_limiter_total.reset(email)
-    token = await open_session(db, user, services.settings, utcnow())
+    token = await open_session(
+        db, user, services.settings, utcnow(), user_agent=request.headers.get("user-agent")
+    )
     set_session_cookie(response, token, services.settings)
     return UserOut(email=user.email, mode=services.settings.app_mode)
 
@@ -120,6 +126,52 @@ async def update_password(
     )
 
 
+class SessionOut(BaseModel):
+    id: uuid.UUID
+    device: str
+    created_at: datetime
+    last_seen_at: datetime
+    current: bool
+    notifications: bool
+
+
+@router.get("/sessions")
+async def list_sessions(auth: CurrentAuth, db: Db) -> list[SessionOut]:
+    """Appareils connectés, le plus récemment utilisé en premier."""
+    user, current = auth
+    subscribed = set(await db.scalars(select(PushSubscription.session_id)))
+    sessions = await db.scalars(
+        select(UserSession)
+        .where(UserSession.user_id == user.id, UserSession.expires_at > utcnow())
+        .order_by(UserSession.last_seen_at.desc())
+        .limit(50)
+    )
+    return [
+        SessionOut(
+            id=session.id,
+            device=session.device or "Appareil inconnu",
+            created_at=session.created_at,
+            last_seen_at=session.last_seen_at,
+            current=session.id == current.id,
+            notifications=session.id in subscribed,
+        )
+        for session in sessions
+    ]
+
+
+@router.delete("/sessions", status_code=status.HTTP_204_NO_CONTENT)
+async def disconnect_others(auth: CurrentAuth, db: Db) -> None:
+    await close_other_sessions(db, auth[1])
+
+
+@router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def disconnect(session_id: uuid.UUID, auth: CurrentAuth, db: Db) -> None:
+    await db.execute(
+        delete(UserSession).where(UserSession.id == session_id, UserSession.user_id == auth[0].id)
+    )
+    await db.commit()
+
+
 @demo_router.post("/demo")
 async def demo_login(
     request: Request,
@@ -134,6 +186,8 @@ async def demo_login(
     user = await db.scalar(select(User).order_by(User.created_at).limit(1))
     if user is None:
         raise NotFound
-    token = await open_session(db, user, services.settings, utcnow())
+    token = await open_session(
+        db, user, services.settings, utcnow(), user_agent=request.headers.get("user-agent")
+    )
     set_session_cookie(response, token, services.settings)
     return UserOut(email=user.email, mode=services.settings.app_mode)

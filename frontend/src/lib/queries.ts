@@ -14,6 +14,7 @@ import {
   type CommandParams,
   type CommandType,
   type Dashboard,
+  type DeviceSession,
   type JournalEntry,
   type JournalKind,
   type Notification,
@@ -62,6 +63,7 @@ export const keys = {
   preferences: ['preferences'] as const,
   saic: ['saic'] as const,
   alarms: ['alarms'] as const,
+  sessions: ['sessions'] as const,
 }
 
 export function useUser() {
@@ -255,6 +257,17 @@ export function useEnableAlarms() {
   return useMutation({
     mutationFn: () => post<AlarmSwitches>('/settings/alarms'),
     onSuccess: (switches) => client.setQueryData(keys.alarms, switches),
+  })
+}
+
+export const useDeviceSessions = () =>
+  useQuery({ queryKey: keys.sessions, queryFn: () => get<DeviceSession[]>('/auth/sessions') })
+
+export function useDisconnectDevice() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => del<void>(`/auth/sessions/${id}`),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.sessions }),
   })
 }
 

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, select, update
 
-from mgc.auth.deps import CurrentUser, require_user
+from mgc.auth.deps import CurrentAuth, CurrentUser, require_user
 from mgc.core.db import Db, utcnow
 from mgc.core.errors import AppError, ServiceUnavailable
 from mgc.notifications.models import Event, PushSubscription
@@ -80,7 +80,7 @@ async def mark_all_read(db: Db) -> None:
 
 @router.post("/push", status_code=status.HTTP_204_NO_CONTENT)
 async def subscribe(
-    body: PushSubscriptionIn, user: CurrentUser, services: AppServices, db: Db
+    body: PushSubscriptionIn, auth: CurrentAuth, services: AppServices, db: Db
 ) -> None:
     if not services.settings.push_enabled:
         raise ServiceUnavailable("Les notifications ne sont pas configurées sur le serveur.")
@@ -89,7 +89,8 @@ async def subscribe(
     await db.execute(delete(PushSubscription).where(PushSubscription.endpoint == body.endpoint))
     db.add(
         PushSubscription(
-            user_id=user.id,
+            user_id=auth[0].id,
+            session_id=auth[1].id,
             endpoint=body.endpoint,
             p256dh=body.keys.p256dh,
             auth=body.keys.auth,

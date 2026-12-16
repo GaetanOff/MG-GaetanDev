@@ -27,3 +27,5 @@ class UserSession(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(default=utcnow)
     expires_at: Mapped[datetime]
+    # Type d'appareil, pour que le propriétaire reconnaisse les siens.
+    device: Mapped[str] = mapped_column(String(40), default="", server_default="")

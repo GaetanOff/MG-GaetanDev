@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import select, text
 
 from mgc.cli import _create_user
@@ -15,7 +16,7 @@ from mgc.commands.models import Command
 from mgc.core import config
 from mgc.core.config import Settings
 from mgc.history.models import Trip
-from mgc.notifications.models import Event
+from mgc.notifications.models import Event, PushSubscription
 from mgc.services import Services
 from tests.conftest import ORIGIN, WRITE_HEADERS, running_app
 from tests.fake_gateway import PASSWORD, USERNAME, VIN, FakeGateway
@@ -85,6 +86,9 @@ PROTECTED = [
     ("POST", "/api/settings/alarms"),
     ("PATCH", "/api/settings/preferences"),
     ("GET", "/api/auth/me"),
+    ("GET", "/api/auth/sessions"),
+    ("DELETE", "/api/auth/sessions"),
+    ("DELETE", f"/api/auth/sessions/{uuid.uuid4()}"),
     ("POST", "/api/auth/password"),
     ("PUT", "/api/demo/scenario"),
 ]
@@ -340,6 +344,60 @@ async def test_database_errors_do_not_log_values(
     logs = capsys.readouterr().out
     assert "sync_failed" in logs
     assert str(position) not in logs
+
+
+async def test_lost_phone_receives_nothing_more(live_settings: Settings) -> None:
+    settings = live_settings.model_copy(
+        update={
+            "vapid_public_key": "x",
+            "vapid_private_key": SecretStr("y"),
+            "vapid_subject": "mailto:a@example.com",
+        }
+    )
+
+    async def devices(client: httpx.AsyncClient) -> list[tuple[str, bool, bool]]:
+        sessions = (await client.get("/api/auth/sessions")).json()
+        return [(s["device"], s["current"], s["notifications"]) for s in sessions]
+
+    async with running_app(settings) as client:
+        await create_owner(settings)
+        body = {"email": OWNER, "password": OWNER_PASSWORD}
+
+        async def sign_in(name: str) -> httpx.AsyncClient:
+            phone = from_address(client, "198.51.100.7")
+            phone.headers["user-agent"] = f"Mozilla/5.0 ({name}; CPU)"
+            assert (await send(phone, "POST", "/api/auth/login", body)).status_code == 200
+            keys = {"p256dh": "a" * 80, "auth": "b" * 20}
+            endpoint = f"https://web.push.apple.com/{name}-{id(phone)}"
+            subscribed = await send(
+                phone, "POST", "/api/notifications/push", {"endpoint": endpoint, "keys": keys}
+            )
+            assert subscribed.status_code == 204
+            return phone
+
+        lost, kept = await sign_in("iPhone"), await sign_in("Windows")
+        assert set(await devices(kept)) == {("iPhone", False, True), ("Windows", True, True)}
+        change = {"current_password": OWNER_PASSWORD, "new_password": "une-autre-phrase-secrete"}
+        assert (await send(kept, "POST", "/api/auth/password", change)).status_code == 204
+        assert await devices(kept) == [("Windows", True, True)]
+        assert (await lost.get("/api/auth/me")).status_code == 401
+
+        body["password"] = "une-autre-phrase-secrete"
+        other = await sign_in("Android")
+        (target,) = (
+            s["id"] for s in (await kept.get("/api/auth/sessions")).json() if not s["current"]
+        )
+        assert (await send(kept, "DELETE", f"/api/auth/sessions/{target}")).status_code == 204
+        assert (await other.get("/api/auth/me")).status_code == 401
+        async with services_of(client).sessions() as db:
+            left = list(await db.scalars(select(PushSubscription.endpoint)))
+        assert len(left) == 1
+        await sign_in("iPad")
+        await create_owner(settings)
+        async with services_of(client).sessions() as db:
+            assert list(await db.scalars(select(PushSubscription.endpoint))) == []
+        for opened in (lost, kept, other):
+            await opened.aclose()
 
 
 async def test_live_journey(

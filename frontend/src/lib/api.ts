@@ -212,6 +212,16 @@ export interface SaicAccount {
   session: 'active' | 'idle' | 'paused' | 'invalid_credentials' | 'not_configured'
 }
 
+/** Appareil connecté à l'application. */
+export interface DeviceSession {
+  id: string
+  device: string
+  created_at: string
+  last_seen_at: string
+  current: boolean
+  notifications: boolean
+}
+
 export interface User {
   email: string
   mode: AppMode
