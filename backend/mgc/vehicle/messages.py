@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
@@ -32,6 +33,7 @@ _LATE = timedelta(minutes=10)
 _DISORDER = timedelta(hours=1)
 # Un quart d'heure au rythme par défaut.
 _FAILURES_BEFORE_ALERT = 15
+_STALLED_SECONDS = 900
 
 
 class MessageWatcher:
@@ -54,10 +56,17 @@ class MessageWatcher:
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
         self._failures = 0
+        self._due = 0.0
 
     def start(self) -> None:
         if self._settings.saic_message_poll_seconds > 0:
             self._task = asyncio.create_task(self._run())
+
+    @property
+    def alive(self) -> bool:
+        if self._settings.saic_message_poll_seconds == 0:
+            return True
+        return self._task is not None and not self._task.done() and time.monotonic() < self._due
 
     async def stop(self) -> None:
         if self._task is not None:
@@ -66,6 +75,9 @@ class MessageWatcher:
 
     async def _run(self) -> None:
         while True:
+            self._due = (
+                time.monotonic() + self._settings.saic_message_poll_seconds + _STALLED_SECONDS
+            )
             try:
                 await self.check()
             except Exception:

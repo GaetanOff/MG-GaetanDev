@@ -117,7 +117,7 @@ def _serve_interface(app: FastAPI, root: Path) -> None:
     for folder in ("assets", "icons"):
         app.mount(f"/{folder}", StaticFiles(directory=root / folder), name=folder)
 
-    @app.get("/{path:path}", include_in_schema=False)
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def interface(path: str) -> FileResponse:
         if path.startswith("api/"):
             raise NotFound

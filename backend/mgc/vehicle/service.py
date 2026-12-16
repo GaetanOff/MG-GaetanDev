@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -39,6 +40,8 @@ from mgc.vehicle.state import current_values, ingest, observed_at
 logger = logging.getLogger(__name__)
 
 _FAILURES_BEFORE_ALERT = 4
+# Aucun passage ne dure aussi longtemps : au-delà, la boucle est bloquée.
+_STALLED_SECONDS = 900
 _DRIVING_INTERVAL = timedelta(minutes=5)
 _START_FOLLOW_UP = timedelta(minutes=20)
 _DOOR_FIELDS = ("door_driver", "door_passenger", "door_rear_left", "door_rear_right", "boot")
@@ -429,9 +432,15 @@ class SyncScheduler:
         self._service = service
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
+        self._due = 0.0
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run())
+
+    @property
+    def alive(self) -> bool:
+        """La boucle tourne encore, et son dernier passage n'est pas en retard."""
+        return self._task is not None and not self._task.done() and time.monotonic() < self._due
 
     def nudge(self) -> None:
         """Avance le prochain passage."""
@@ -445,10 +454,12 @@ class SyncScheduler:
     async def _run(self) -> None:
         while True:
             delay = timedelta(minutes=5)
+            self._due = time.monotonic() + _STALLED_SECONDS
             try:
                 delay = await self._service.tick()
             except Exception:
                 logger.exception("scheduler_tick_failed")
+            self._due = time.monotonic() + delay.total_seconds() + _STALLED_SECONDS
             self._wake.clear()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), delay.total_seconds())

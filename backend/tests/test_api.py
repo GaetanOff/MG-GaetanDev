@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -710,3 +711,23 @@ async def test_daily_wake_spares_a_weak_battery(
             assert vehicles._should_wake(vehicle) is True
             vehicle.state = {**vehicle.state, "aux_battery_v": {"v": 12.0, "at": "x"}}
             assert vehicles._should_wake(vehicle) is False
+
+
+async def test_health_sees_a_stopped_loop(demo_settings: Settings) -> None:
+    async with running_app(demo_settings) as client:
+        services = services_of(client)
+        assert (await client.get("/api/health")).json() == {"status": "ok", "mode": "demo"}
+        assert (await client.head("/api/health")).status_code == 200
+        await services.scheduler.stop()
+        stopped = await client.get("/api/health")
+        assert (stopped.status_code, stopped.json()["status"]) == (503, "background_stopped")
+        services.scheduler.start()
+        await asyncio.sleep(0)
+        assert (await client.get("/api/health")).status_code == 200
+
+        def unreachable() -> None:
+            raise OSError("base coupée")
+
+        services.engine = SimpleNamespace(connect=unreachable, dispose=services.engine.dispose)  # type: ignore[assignment]
+        broken = await client.get("/api/health")
+        assert (broken.status_code, broken.json()["status"]) == (503, "database_unavailable")
