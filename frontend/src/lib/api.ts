@@ -188,6 +188,7 @@ export interface Preferences {
   notify_vehicle_start: boolean
   fan_before_climate: boolean
   show_hybrid_battery: boolean
+  ask_password: boolean
 }
 
 /** Alertes activées chez MG. null : type absent sur cette voiture. */

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Request, Response, status
@@ -20,6 +20,7 @@ from mgc.auth.models import User, UserSession
 from mgc.auth.service import (
     authenticate,
     change_password,
+    check_password,
     close_other_sessions,
     close_session,
     has_user,
@@ -34,6 +35,8 @@ from mgc.notifications.models import PushSubscription
 from mgc.services import AppServices
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+CONFIRMATION_WINDOW = timedelta(minutes=5)
+
 demo_router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 Password = Annotated[CleanSecret, Field(min_length=1, max_length=256)]
@@ -110,6 +113,25 @@ async def logout(request: Request, response: Response, services: AppServices, db
 @router.get("/me")
 async def me(user: CurrentUser, services: AppServices) -> UserOut:
     return UserOut(email=user.email, mode=services.settings.app_mode)
+
+
+class PasswordIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: Password
+
+
+@router.post("/confirm", status_code=status.HTTP_204_NO_CONTENT)
+async def confirm_password(
+    body: PasswordIn, auth: CurrentAuth, services: AppServices, db: Db
+) -> None:
+    """Autorise les commandes sensibles pendant quelques minutes."""
+    user, session = auth
+    services.login_limiter_account.check(f"password:{user.id}")
+    await check_password(user, body.password.get_secret_value())
+    services.login_limiter_account.reset(f"password:{user.id}")
+    session.confirmed_until = utcnow() + CONFIRMATION_WINDOW
+    await db.commit()
 
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)

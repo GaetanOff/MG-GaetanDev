@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from mgc.auth.deps import CurrentUser, require_user
+from mgc.auth.deps import CurrentAuth, CurrentUser, require_recent_password, require_user
 from mgc.core.crypto import SecretDecryptionError
 from mgc.core.db import Db
 from mgc.core.errors import AppError, ServiceUnavailable
@@ -55,7 +55,12 @@ async def read_preferences(db: Db) -> Preferences:
 
 
 @router.patch("/preferences")
-async def update_preferences(patch: PreferencesPatch, services: AppServices, db: Db) -> Preferences:
+async def update_preferences(
+    patch: PreferencesPatch, auth: CurrentAuth, services: AppServices, db: Db
+) -> Preferences:
+    # Retirer la protection demande ce qu'elle protège.
+    lifting = services.preferences.ask_password and patch.ask_password is False
+    require_recent_password(auth[1], enabled=lifting)
     services.preferences = await save_preferences(db, patch)
     return services.preferences
 
@@ -164,8 +169,9 @@ async def connect_saic_account(
 
 
 @saic_router.delete("", status_code=status.HTTP_204_NO_CONTENT)
-async def forget_saic_account(services: AppServices, db: Db) -> None:
+async def forget_saic_account(auth: CurrentAuth, services: AppServices, db: Db) -> None:
     """Efface les identifiants. L'historique déjà collecté est conservé."""
+    require_recent_password(auth[1], enabled=services.preferences.ask_password)
     account = await db.get(SaicAccount, 1)
     if account is not None:
         await db.delete(account)

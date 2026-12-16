@@ -7,6 +7,7 @@ import { Unavailable } from '@/components/unavailable'
 import { VehicleStage } from '@/components/vehicle/vehicle-stage'
 import type { User } from '@/lib/api'
 import { CommandCenterProvider } from '@/lib/command-center'
+import { PasswordGate } from '@/lib/password-gate'
 import { refreshPushSubscription } from '@/lib/push'
 import { useUser } from '@/lib/queries'
 import { reloadApp } from '@/lib/update'
@@ -70,9 +71,11 @@ function SignedIn({ user }: { user: User }) {
     refreshPushSubscription().catch(() => undefined)
   }, [])
   return (
-    <CommandCenterProvider>
-      <RouterProvider router={router} />
-    </CommandCenterProvider>
+    <PasswordGate>
+      <CommandCenterProvider>
+        <RouterProvider router={router} />
+      </CommandCenterProvider>
+    </PasswordGate>
   )
 }
 

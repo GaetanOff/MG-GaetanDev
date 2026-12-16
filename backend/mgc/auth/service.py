@@ -36,6 +36,14 @@ class WrongCredentials(AppError):
     message = "Adresse ou mot de passe incorrect."
 
 
+class WrongPassword(AppError):
+    """La session reste valable : ce n'est pas un 401, qui renverrait à la connexion."""
+
+    status_code = 422
+    code = "wrong_password"
+    message = "Le mot de passe est incorrect."
+
+
 class WeakPassword(AppError):
     status_code = 422
     code = "weak_password"
@@ -185,12 +193,16 @@ async def close_session(db: AsyncSession, token: str) -> None:
     await db.commit()
 
 
+async def check_password(user: User, password: str) -> None:
+    if not await _compute(verify_password, user.password_hash, password):
+        raise WrongPassword
+
+
 async def change_password(
     db: AsyncSession, user: User, session: UserSession, current: str, new: str
 ) -> None:
     """Change le mot de passe et ferme toutes les autres sessions."""
-    if not await _compute(verify_password, user.password_hash, current):
-        raise WrongCredentials("Le mot de passe actuel est incorrect.")
+    await check_password(user, current)
     user.password_hash = await _compute(hash_password, new)
     await close_other_sessions(db, session)
 

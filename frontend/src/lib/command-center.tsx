@@ -3,6 +3,7 @@ import { type ReactNode, createContext, use, useEffect, useMemo, useRef, useStat
 import { toast } from 'sonner'
 import { ApiError, type Command, isCommandActive } from '@/lib/api'
 import { commandLabel } from '@/lib/commands'
+import { usePasswordGate } from '@/lib/password-gate'
 import {
   type CommandRequest,
   keys,
@@ -85,6 +86,7 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
   }, [client, finishedId, confirmed, isLock])
 
   const inFlight = useRef(false)
+  const guard = usePasswordGate()
   const busy = isPending || lost !== null || isCommandActive(command)
   const value = useMemo<CommandCenter>(
     () => ({
@@ -102,7 +104,7 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
         setTrackedId(null)
         setSending(label)
         try {
-          const created = await submit({ ...request, key })
+          const created = await guard(() => submit({ ...request, key }))
           setTrackedId(created.id)
         } catch (error) {
           if (error instanceof ApiError && error.isOutcomeUnknown) {
@@ -115,6 +117,7 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
             })
             return
           }
+          if (error instanceof ApiError && error.code === 'password_required') return
           toast.error(`${label} : commande non envoyée`, {
             description: error instanceof Error ? error.message : undefined,
           })
@@ -124,7 +127,7 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
         }
       },
     }),
-    [command, sending, busy, flash, submit],
+    [command, sending, busy, flash, submit, guard],
   )
 
   return <Context value={value}>{children}</Context>

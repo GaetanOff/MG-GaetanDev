@@ -94,6 +94,7 @@ PROTECTED = [
     ("DELETE", "/api/auth/sessions"),
     ("DELETE", f"/api/auth/sessions/{uuid.uuid4()}"),
     ("POST", "/api/auth/password"),
+    ("POST", "/api/auth/confirm"),
     ("PUT", "/api/demo/scenario"),
 ]
 
@@ -826,3 +827,33 @@ async def test_vin_fingerprint_is_keyed_and_survives_a_new_key(
         ((same_id, second),) = await fingerprints(client)
         assert same_id == vehicle_id, "l'historique reste attaché à la même voiture"
         assert second != first
+
+
+async def test_password_can_protect_unlocking(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        preferences = "/api/settings/preferences"
+        await send(client, "PATCH", preferences, {"ask_password": True})
+
+        async def unlock() -> httpx.Response:
+            body = {"type": "unlock", "confirmed": True, "idempotency_key": uuid.uuid4().hex}
+            return await send(client, "POST", "/api/commands", body)
+
+        assert (await unlock()).json()["error"]["code"] == "password_required"
+        for method, url, body in (
+            ("PATCH", preferences, {"ask_password": False}),
+            ("DELETE", "/api/settings/saic", None),
+        ):
+            refused = await send(client, method, url, body)
+            assert refused.json()["error"]["code"] == "password_required"
+        assert gateway.commands == []
+        assert (await run_command(client, "lock"))["status"] == "confirmed", "jamais protégé"
+
+        wrong = await send(client, "POST", "/api/auth/confirm", {"password": "mauvais"})
+        assert (wrong.status_code, wrong.json()["error"]["code"]) == (422, "wrong_password")
+        right = await send(client, "POST", "/api/auth/confirm", {"password": OWNER_PASSWORD})
+        assert right.status_code == 204
+        assert (await unlock()).status_code == 202

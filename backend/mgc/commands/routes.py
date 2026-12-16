@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from mgc.auth.deps import CurrentUser, require_user
+from mgc.auth.deps import CurrentAuth, CurrentUser, require_recent_password, require_user
 from mgc.core.db import Db
 from mgc.core.errors import NotFound
 from mgc.services import AppServices
@@ -45,9 +45,12 @@ class CommandOut(BaseModel):
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def submit_command(
-    body: CommandIn, user: CurrentUser, services: AppServices, db: Db
+    body: CommandIn, auth: CurrentAuth, services: AppServices, db: Db
 ) -> CommandOut:
     """Met la commande en file. Son issue se lit sur GET /api/commands/{id}."""
+    user, session = auth
+    asked = services.preferences.ask_password and body.type is CommandType.UNLOCK
+    require_recent_password(session, enabled=asked)
     services.command_limiter.check(str(user.id))
     command = await services.commands.submit(
         db,

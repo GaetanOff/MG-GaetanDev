@@ -12,7 +12,7 @@ from mgc.auth.models import User, UserSession
 from mgc.auth.service import resolve_session
 from mgc.core.config import Settings
 from mgc.core.db import Db, utcnow
-from mgc.core.errors import Forbidden, Unauthorized
+from mgc.core.errors import AppError, Forbidden, Unauthorized
 
 CSRF_HEADER = "x-mgc-request"
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -90,6 +90,19 @@ async def require_user(auth: CurrentAuth) -> User:
 
 
 CurrentUser = Annotated[User, Depends(require_user)]
+
+
+class PasswordRequired(AppError):
+    status_code = 403
+    code = "password_required"
+    message = "Confirmez avec votre mot de passe."
+
+
+def require_recent_password(session: UserSession, *, enabled: bool) -> None:
+    """Protège un téléphone laissé déverrouillé, si le propriétaire l'a demandé."""
+    until = session.confirmed_until
+    if enabled and (until is None or until <= utcnow()):
+        raise PasswordRequired
 
 
 def client_ip(request: Request) -> str:

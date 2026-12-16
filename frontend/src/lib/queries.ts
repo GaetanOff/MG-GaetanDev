@@ -33,6 +33,7 @@ import {
   put,
   withField,
 } from '@/lib/api'
+import { usePasswordGate } from '@/lib/password-gate'
 
 const IDLE_REFRESH_MS = 60_000
 const BUSY_REFRESH_MS = 1_200
@@ -234,9 +235,10 @@ export const usePreferences = () =>
 
 export function useUpdatePreferences() {
   const client = useQueryClient()
+  const guard = usePasswordGate()
   return useMutation({
     mutationFn: (change: Partial<Preferences>) =>
-      patch<Preferences>('/settings/preferences', change),
+      guard(() => patch<Preferences>('/settings/preferences', change)),
     onMutate: async (change) => {
       await client.cancelQueries({ queryKey: keys.preferences })
       const previous = client.getQueryData<Preferences>(keys.preferences)
@@ -270,8 +272,9 @@ export function useConnectSaic() {
 
 export function useForgetSaic() {
   const client = useQueryClient()
+  const guard = usePasswordGate()
   return useMutation({
-    mutationFn: () => del<void>('/settings/saic'),
+    mutationFn: () => guard(() => del<void>('/settings/saic')),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: keys.saic })
       client.invalidateQueries({ queryKey: keys.dashboard })

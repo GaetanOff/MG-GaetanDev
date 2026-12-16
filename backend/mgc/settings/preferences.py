@@ -17,6 +17,7 @@ class Preferences(BaseModel):
     notify_vehicle_start: bool = True
     fan_before_climate: bool = False
     show_hybrid_battery: bool = False
+    ask_password: bool = False
 
 
 class PreferencesPatch(BaseModel):
@@ -30,6 +31,7 @@ class PreferencesPatch(BaseModel):
     notify_vehicle_start: bool | None = None
     fan_before_climate: bool | None = None
     show_hybrid_battery: bool | None = None
+    ask_password: bool | None = None
 
 
 async def load_preferences(db: AsyncSession) -> Preferences:

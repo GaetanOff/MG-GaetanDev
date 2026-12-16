@@ -474,11 +474,30 @@ function AccountSection({ user }: { user: User }) {
         )}
         <Button onClick={logout}>Se déconnecter</Button>
       </div>
+      {user.mode === 'live' && <AskPassword />}
       {user.mode === 'live' && <Devices />}
       <Sheet open={changing} onOpenChange={setChanging} title="Changer le mot de passe">
         <PasswordForm onDone={() => setChanging(false)} />
       </Sheet>
     </Section>
+  )
+}
+
+function AskPassword() {
+  const { data: preferences } = usePreferences()
+  const update = useUpdatePreferences()
+  return (
+    <div className="mt-4 border-y border-line">
+      <SwitchRow
+        label="Mot de passe pour déverrouiller"
+        hint="Demandé aussi pour retirer le compte MG. Valable 5 minutes après chaque saisie."
+        checked={preferences?.ask_password ?? false}
+        disabled={!preferences || update.isPending}
+        onChange={(value) =>
+          update.mutate({ ask_password: value }, { onError: (error) => toast.error(message(error)) })
+        }
+      />
+    </div>
   )
 }
 
