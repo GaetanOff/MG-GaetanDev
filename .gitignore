@@ -22,4 +22,6 @@ playwright-report/
 frontend/design/
 
 .DS_Store
-.claude/
+# Réglages locaux de Claude Code. Les skills du projet, eux, sont partagés.
+.claude/*
+!.claude/skills/
