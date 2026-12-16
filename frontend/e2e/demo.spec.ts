@@ -169,6 +169,28 @@ test('une alerte de la voiture arrive dans les notifications et l’historique',
   await expect(page.getByText('Alerte de la voiture').first()).toBeVisible()
 })
 
+test('glisser vers le bas ferme la feuille, un petit geste la laisse en place', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 700 })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Notifications/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Notifications' })
+  const top = async () => Math.round((await dialog.boundingBox())?.y ?? -1)
+  // Attend la fin de l'ouverture : la feuille monte depuis le bas.
+  await expect.poll(async () => (await top()) === (await page.waitForTimeout(100), await top())).toBe(true)
+  const rest = await top()
+  const drag = async (distance: number) => {
+    await page.mouse.move(196, rest + 40)
+    await page.mouse.down()
+    await page.mouse.move(196, rest + 40 + distance, { steps: 8 })
+    await page.waitForTimeout(150)
+    await page.mouse.up()
+  }
+  await drag(40)
+  await expect.poll(top).toBe(rest)
+  await drag(160)
+  await expect(dialog).toHaveCount(0)
+})
+
 test('les alertes s’activent chez MG depuis les réglages', async ({ page }) => {
   await page.goto('/reglages')
   const button = page.getByRole('button', { name: 'Activer chez MG' })
