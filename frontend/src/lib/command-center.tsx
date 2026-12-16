@@ -1,13 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, createContext, use, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { type Command, isCommandActive } from '@/lib/api'
+import { ApiError, type Command, isCommandActive } from '@/lib/api'
 import { commandLabel } from '@/lib/commands'
 import {
   type CommandRequest,
   keys,
   useCommand,
+  newKey,
   useDashboard,
+  useLostCommand,
   useSendCommand,
 } from '@/lib/queries'
 
@@ -30,6 +32,12 @@ export function useCommandCenter(): CommandCenter {
 }
 
 const SUCCESS_VISIBLE_MS = 5_000
+const LOST_TOAST = 'commande-perdue'
+
+interface LostCommand {
+  key: string
+  label: string
+}
 
 export function CommandCenterProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient()
@@ -44,6 +52,17 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (remoteId) setTrackedId(remoteId)
   }, [remoteId])
+
+  const [lost, setLost] = useState<LostCommand | null>(null)
+  const { data: found } = useLostCommand(lost?.key ?? null)
+  useEffect(() => {
+    if (!lost || found === undefined) return
+    toast.dismiss(LOST_TOAST)
+    setLost(null)
+    if (found) setTrackedId(found.id)
+    else toast.error(`${lost.label} : commande non envoyée`, { description: 'Votre serveur ne l’a pas reçue.' })
+    client.invalidateQueries({ queryKey: keys.dashboard })
+  }, [client, lost, found])
 
   const command = tracked ?? null
   const finishedId = command && !isCommandActive(command) ? command.id : null
@@ -62,7 +81,7 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer)
   }, [client, finishedId, confirmed, isLock])
 
-  const busy = isPending || isCommandActive(command)
+  const busy = isPending || lost !== null || isCommandActive(command)
   const value = useMemo<CommandCenter>(
     () => ({
       command,
@@ -70,14 +89,25 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
       flash,
       dismiss: () => setTrackedId(null),
       send: async (request) => {
+        const key = newKey()
+        const label = commandLabel({ type: request.type, params: request.params ?? {} })
         try {
-          const created = await submit(request)
+          const created = await submit({ ...request, key })
           setTrackedId(created.id)
         } catch (error) {
-          toast.error(
-            `${commandLabel({ type: request.type, params: request.params ?? {} })} : commande non envoyée`,
-            { description: error instanceof Error ? error.message : undefined },
-          )
+          if (error instanceof ApiError && error.isOutcomeUnknown) {
+            setLost({ key, label })
+            toast.warning(`${label} : issue inconnue`, {
+              id: LOST_TOAST,
+              duration: Infinity,
+              description:
+                'La commande a peut-être été reçue. Vérification dès que votre serveur répond.',
+            })
+            return
+          }
+          toast.error(`${label} : commande non envoyée`, {
+            description: error instanceof Error ? error.message : undefined,
+          })
         }
       },
     }),

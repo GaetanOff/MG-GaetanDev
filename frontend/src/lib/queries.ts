@@ -108,7 +108,7 @@ export interface CommandRequest {
 }
 
 /** Identifie un geste. Disponible aussi hors HTTPS, contrairement à crypto.randomUUID. */
-const newKey = () =>
+export const newKey = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 
 export function useSendCommand() {
@@ -127,10 +127,30 @@ export function useSendCommand() {
       )
     },
   })
-  return {
-    isPending,
-    send: (request: CommandRequest) => mutateAsync({ ...request, key: newKey() }),
-  }
+  return { isPending, send: mutateAsync }
+}
+
+/**
+ * Cherche une commande dont la réponse s'est perdue. Elle n'est jamais renvoyée : un ordre qui
+ * part des minutes plus tard surprendrait. null : le serveur ne l'a jamais reçue.
+ */
+export function useLostCommand(key: string | null) {
+  return useQuery({
+    queryKey: ['lost-command', key],
+    queryFn: async () => {
+      try {
+        return await get<Command>(`/commands/by-key/${key}`)
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null
+        throw error
+      }
+    },
+    enabled: key !== null,
+    staleTime: Infinity,
+    networkMode: 'always',
+    retry: (_count, error) => !(error instanceof ApiError && error.status === 401),
+    retryDelay: 3_000,
+  })
 }
 
 export function useCommand(id: string | null) {

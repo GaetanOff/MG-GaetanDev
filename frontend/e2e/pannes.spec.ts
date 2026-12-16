@@ -1,0 +1,60 @@
+import { type Page, expect, test } from '@playwright/test'
+
+// Pannes entre le téléphone et le serveur. Sans service worker, que Playwright ne sait pas
+// intercepter sous WebKit.
+test.use({ serviceWorkers: 'block' })
+
+const API = '**/api/**'
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ouvrir la démo' }).click()
+  await expect(page.getByRole('heading', { name: 'MG3 Hybrid+' })).toBeVisible()
+  await page.request.put('/api/demo/scenario', {
+    data: { scenario: 'normal' },
+    headers: { 'X-MGC-Request': '1' },
+  })
+  await page.reload()
+  await expect(page.getByText('Verrouillée', { exact: true })).toBeVisible()
+})
+
+async function unlock(page: Page) {
+  await page.getByRole('button', { name: 'Déverrouiller' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Déverrouiller' }).click()
+}
+
+test('une commande dont la réponse se perd est retrouvée, pas annoncée « non envoyée »', async ({
+  page,
+}) => {
+  let cut = true
+  let posts = 0
+  await page.route(API, async (route) => {
+    if (!cut) return route.continue()
+    if (route.request().method() === 'POST') {
+      posts += 1
+      await route.fetch() // le serveur l'exécute, la réponse n'arrive jamais
+    }
+    return route.abort('internetdisconnected')
+  })
+  await unlock(page)
+  await expect(page.getByText('Déverrouillage : issue inconnue')).toBeVisible()
+  await expect(page.getByText(/non envoyée/)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Déverrouiller' })).toBeDisabled()
+  expect(posts).toBe(3)
+
+  cut = false
+  await expect(page.getByText('Déverrouillée', { exact: true })).toBeVisible()
+  await expect(page.getByText('Déverrouillage : issue inconnue')).toHaveCount(0)
+  const history = await (await page.request.get('/api/history?kind=command&limit=2')).json()
+  expect(history[0].command).toMatchObject({ type: 'unlock', status: 'confirmed' })
+})
+
+test('une commande jamais reçue est annoncée comme telle, et n’est pas renvoyée', async ({ page }) => {
+  let cut = true
+  await page.route(API, (route) => (cut ? route.abort('internetdisconnected') : route.continue()))
+  await unlock(page)
+  await expect(page.getByText('Déverrouillage : issue inconnue')).toBeVisible()
+  cut = false
+  await expect(page.getByText('Déverrouillage : commande non envoyée')).toBeVisible()
+  await expect(page.getByText('Verrouillée', { exact: true })).toBeVisible()
+})

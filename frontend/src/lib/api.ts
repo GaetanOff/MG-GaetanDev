@@ -240,6 +240,12 @@ export class ApiError extends Error {
   get isOffline() {
     return this.code === 'offline'
   }
+
+  /** La demande a pu être exécutée : la réponse s'est perdue, ou n'est pas celle du serveur. */
+  get isOutcomeUnknown() {
+    return this.isOffline || this.code === 'internal_error' || this.code === 'bad_response' ||
+      (this.status >= 500 && this.code === 'http_error')
+  }
 }
 
 const TIMEOUT_MS = 70_000

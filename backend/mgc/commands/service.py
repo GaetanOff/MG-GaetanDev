@@ -180,6 +180,16 @@ class CommandService:
             await db.refresh(command)
         return command
 
+    async def find(
+        self, db: AsyncSession, user_id: uuid.UUID, idempotency_key: str
+    ) -> Command | None:
+        command_id = await db.scalar(
+            select(Command.id).where(
+                Command.user_id == user_id, Command.idempotency_key == idempotency_key
+            )
+        )
+        return None if command_id is None else await self.read(db, command_id)
+
     async def confirmed_types(self, db: AsyncSession, vehicle: Vehicle) -> dict[str, datetime]:
         """Commandes déjà confirmées sur cette voiture, avec la dernière date."""
         rows = await db.execute(

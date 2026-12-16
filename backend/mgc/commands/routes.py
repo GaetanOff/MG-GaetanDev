@@ -56,6 +56,15 @@ async def submit_command(
     return CommandOut.model_validate(command)
 
 
+@router.get("/by-key/{key}")
+async def find_command(key: str, user: CurrentUser, services: AppServices, db: Db) -> CommandOut:
+    """Retrouve une commande dont la réponse s'est perdue. 404 : elle n'est jamais arrivée."""
+    command = await services.commands.find(db, user.id, key)
+    if command is None:
+        raise NotFound
+    return CommandOut.model_validate(command)
+
+
 @router.get("/{command_id}")
 async def read_command(command_id: uuid.UUID, services: AppServices, db: Db) -> CommandOut:
     command = await services.commands.read(db, command_id)
