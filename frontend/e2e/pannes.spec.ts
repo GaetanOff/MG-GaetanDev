@@ -128,7 +128,7 @@ test('un fichier absent du serveur n’emporte pas toute l’application', async
   await expect(page.getByText('Les statistiques ne se chargent pas')).toBeVisible()
   await page.unrouteAll()
   await page.getByRole('button', { name: 'Recharger' }).click()
-  await expect(page.getByText('Distance par jour')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Distance par jour' })).toBeVisible()
 })
 
 test('un serveur lent laisse un message à l’écran, au démarrage et à l’envoi', async ({ page }) => {
