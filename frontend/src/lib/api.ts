@@ -46,7 +46,6 @@ export interface VehicleValues {
   tyre_rear_left_bar?: number
   tyre_rear_right_bar?: number
   climate?: ClimateState
-  rear_window_heat?: boolean
   seat_heat_left?: boolean
   seat_heat_right?: boolean
   hybrid_battery_raw?: number
@@ -61,7 +60,6 @@ export type CommandType =
   | 'climate_start'
   | 'climate_stop'
   | 'seat_heat'
-  | 'rear_window_heat'
   | 'find_car'
 
 export type ClimateMode = 'fan' | 'cool' | 'heat' | 'defrost'
@@ -70,7 +68,6 @@ export interface CommandParams {
   mode?: ClimateMode
   left?: boolean
   right?: boolean
-  on?: boolean
   horn?: boolean
 }
 
@@ -85,7 +82,8 @@ export type CommandStatus =
 
 export interface Command {
   id: string
-  type: CommandType
+  /** Le dégivrage arrière n'est plus proposé, mais l'historique en garde la trace. */
+  type: CommandType | 'rear_window_heat'
   params: CommandParams
   status: CommandStatus
   error_code: string | null

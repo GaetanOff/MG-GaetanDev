@@ -125,10 +125,8 @@ def to_identity(vin: VinInfo) -> VehicleIdentity:
         ]
     if SensorMap.from_config(config).seat_heat:
         commands.append(CommandCapability(type=CommandType.SEAT_HEAT, evidence=Evidence.REPORTED))
-    commands += [
-        CommandCapability(type=CommandType.REAR_WINDOW_HEAT, evidence=Evidence.UNVERIFIED),
-        CommandCapability(type=CommandType.FIND_CAR, evidence=Evidence.UNVERIFIED),
-    ]
+    # La lunette arrière existe dans l'API, mais ne fonctionne pas sur MG3 Hybrid+ (docs/01).
+    commands.append(CommandCapability(type=CommandType.FIND_CAR, evidence=Evidence.UNVERIFIED))
     model = (vin.modelName or "").strip()
     name = "MG3 Hybrid+" if is_mg3 else model or "MG"
     return VehicleIdentity(
@@ -210,7 +208,6 @@ def to_status(
         climate=_CLIMATE.get(basic.remoteClimateStatus)
         if basic.remoteClimateStatus is not None
         else None,
-        rear_window_heat=_open(basic.rmtHtdRrWndSt),
         seat_heat_left=_open(basic.frontLeftSeatHeatLevel) if sensors.seat_heat else None,
         seat_heat_right=_open(basic.frontRightSeatHeatLevel) if sensors.seat_heat else None,
         hybrid_battery_raw=_ranged(basic.extendedData1, 0, 100),

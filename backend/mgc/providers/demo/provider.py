@@ -54,7 +54,6 @@ DEMO_IDENTITY = VehicleIdentity(
         ),
         CommandCapability(type=CommandType.CLIMATE_STOP, evidence=Evidence.REPORTED),
         CommandCapability(type=CommandType.SEAT_HEAT, evidence=Evidence.REPORTED),
-        CommandCapability(type=CommandType.REAR_WINDOW_HEAT, evidence=Evidence.UNVERIFIED),
         CommandCapability(type=CommandType.FIND_CAR, evidence=Evidence.UNVERIFIED),
     ),
 )
@@ -205,8 +204,6 @@ class DemoVehicleProvider(VehicleProvider):
                 self._apply(climate=Climate.OFF)
             case CommandType.SEAT_HEAT:
                 self._apply(seat_heat_left=bool(params.left), seat_heat_right=bool(params.right))
-            case CommandType.REAR_WINDOW_HEAT:
-                self._apply(rear_window_heat=bool(params.on))
             case CommandType.FIND_CAR:
                 pass
 

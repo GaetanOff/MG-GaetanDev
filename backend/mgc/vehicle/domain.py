@@ -62,7 +62,6 @@ class VehicleStatus(BaseModel):
     tyre_rear_right_bar: float | None = None
 
     climate: Climate | None = None
-    rear_window_heat: bool | None = None
     seat_heat_left: bool | None = None
     seat_heat_right: bool | None = None
 
@@ -83,7 +82,6 @@ class CommandType(StrEnum):
     CLIMATE_START = "climate_start"
     CLIMATE_STOP = "climate_stop"
     SEAT_HEAT = "seat_heat"
-    REAR_WINDOW_HEAT = "rear_window_heat"
     FIND_CAR = "find_car"
 
 
@@ -106,7 +104,6 @@ class CommandParams(BaseModel):
     mode: ClimateMode | None = None
     left: bool | None = None
     right: bool | None = None
-    on: bool | None = None
     horn: bool | None = None
 
 
@@ -142,10 +139,6 @@ def matches_expectation(command: VehicleCommand, status: VehicleStatus) -> bool 
                 bool(params.left),
                 bool(params.right),
             )
-        case CommandType.REAR_WINDOW_HEAT:
-            if status.rear_window_heat is None:
-                return None
-            return status.rear_window_heat is bool(params.on)
         case CommandType.FIND_CAR:
             return None
 

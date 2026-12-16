@@ -675,6 +675,31 @@ async def test_simultaneous_readings_make_one_trip(
         assert [t["distance_km"] for t in trips] == [8.0]
 
 
+async def test_a_withdrawn_command_stays_in_the_history(demo_settings: Settings) -> None:
+    """Le dégivrage arrière a été retiré : il ne part plus, mais ses essais restent lisibles."""
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        body = {"type": "rear_window_heat", "params": {"on": True}, "idempotency_key": "ancienne"}
+        assert (await send(client, "POST", "/api/commands", body)).status_code == 422
+
+        async with services_of(client).sessions() as db:
+            vehicle = await services_of(client).vehicles.require_vehicle(db)
+            user_id = await db.scalar(text("SELECT id FROM users"))
+            db.add(
+                Command(
+                    vehicle_id=vehicle.id,
+                    user_id=user_id,
+                    idempotency_key="ancienne",
+                    type="rear_window_heat",
+                    params={"on": True},
+                    status="unconfirmed",
+                )
+            )
+            await db.commit()
+        latest = (await client.get("/api/history?kind=command&limit=1")).json()[0]["command"]
+        assert (latest["type"], latest["params"]) == ("rear_window_heat", {"on": True})
+
+
 async def test_restart_keeps_account_and_closes_pending_commands(
     live_settings: Settings, gateway: FakeGateway
 ) -> None:

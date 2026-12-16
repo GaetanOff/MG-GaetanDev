@@ -52,15 +52,7 @@ function Commands({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boo
           offered={capabilities.get('climate_start')?.modes ?? null}
         />
       )}
-      {(has('seat_heat') || has('rear_window_heat')) && (
-        <Comfort
-          vehicle={vehicle}
-          disabled={disabled}
-          run={run}
-          seats={has('seat_heat')}
-          rearWindow={capabilities.get('rear_window_heat')}
-        />
-      )}
+      {has('seat_heat') && <HeatedSeats vehicle={vehicle} disabled={disabled} run={run} />}
       {has('find_car') && (
         <section>
           <SectionTitle>Retrouver la voiture</SectionTitle>
@@ -225,44 +217,26 @@ function Climate({ vehicle, disabled, run, offered }: ClimateProps) {
   )
 }
 
-interface ComfortProps extends SectionProps {
-  seats: boolean
-  rearWindow: CommandCapability | undefined
-}
-
-function Comfort({ vehicle, disabled, run, seats, rearWindow }: ComfortProps) {
-  const { seat_heat_left, seat_heat_right, rear_window_heat } = vehicle.values
+function HeatedSeats({ vehicle, disabled, run }: SectionProps) {
+  const { seat_heat_left, seat_heat_right } = vehicle.values
   const left = seat_heat_left ?? false
   const right = seat_heat_right ?? false
   return (
     <section>
       <SectionTitle>Confort</SectionTitle>
       <div className="mt-1 divide-y divide-line">
-        {seats && (
-          <>
-            <SwitchRow
-              label="Siège conducteur chauffant"
-              checked={left}
-              disabled={disabled}
-              onChange={(on) => run({ type: 'seat_heat', params: { left: on, right } })}
-            />
-            <SwitchRow
-              label="Siège passager chauffant"
-              checked={right}
-              disabled={disabled}
-              onChange={(on) => run({ type: 'seat_heat', params: { left, right: on } })}
-            />
-          </>
-        )}
-        {rearWindow && (
-          <SwitchRow
-            label="Dégivrage de la lunette arrière"
-            hint={evidenceText(rearWindow)}
-            checked={rear_window_heat ?? false}
-            disabled={disabled}
-            onChange={(on) => run({ type: 'rear_window_heat', params: { on } })}
-          />
-        )}
+        <SwitchRow
+          label="Siège conducteur chauffant"
+          checked={left}
+          disabled={disabled}
+          onChange={(on) => run({ type: 'seat_heat', params: { left: on, right } })}
+        />
+        <SwitchRow
+          label="Siège passager chauffant"
+          checked={right}
+          disabled={disabled}
+          onChange={(on) => run({ type: 'seat_heat', params: { left, right: on } })}
+        />
       </div>
     </section>
   )

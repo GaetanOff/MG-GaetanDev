@@ -336,17 +336,6 @@ async def test_both_seats_travel_in_one_request(
     ]
 
 
-async def test_seats_and_rear_window(gateway: FakeGateway, provider: SaicVehicleProvider) -> None:
-    seats = VehicleCommand(type=CommandType.SEAT_HEAT, params=CommandParams(left=True, right=False))
-    reply = await provider.execute(seats, ignore)
-    assert reply.status is not None
-    assert matches_expectation(seats, reply.status)
-    window = VehicleCommand(type=CommandType.REAR_WINDOW_HEAT, params=CommandParams(on=True))
-    reply = await provider.execute(window, ignore)
-    assert reply.status is not None
-    assert reply.status.rear_window_heat is True
-
-
 async def test_find_car_with_and_without_horn(
     gateway: FakeGateway, provider: SaicVehicleProvider
 ) -> None:

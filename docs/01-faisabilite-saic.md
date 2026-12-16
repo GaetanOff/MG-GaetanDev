@@ -30,7 +30,8 @@ un propriétaire de MG3 Hybrid européenne, et un second relevé complet de MG3 
 | Ventilation, sièges chauffants | Oui | Propriétaire MY25.5 |
 | Chaud, froid à distance | Oui, à contrôler sur MY25.5 | Voir « Climatisation » |
 | Dégivrage avant | Non proposé | Accepté mais sans effet sur MG3 |
-| Lunette arrière, appel lumineux | Exposés par l'API | Aucun retour sur MG3 |
+| Lunette arrière | Non proposé | Essayé sur votre voiture : ne fonctionne pas |
+| Appel lumineux et sonore | Oui | Essayé sur votre voiture |
 | Alertes d'anomalie | Oui | Un propriétaire : défaut de capteur de pneus |
 | Alertes de démarrage, d'alarme, de déplacement | Exposées par l'API | Aucun retour sur MG3 |
 

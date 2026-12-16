@@ -1,4 +1,4 @@
-import type { ClimateMode, Command, CommandStatus, CommandType } from '@/lib/api'
+import type { ClimateMode, Command, CommandStatus } from '@/lib/api'
 
 const CLIMATE_LABELS: Record<ClimateMode, string> = {
   heat: 'Chauffage',
@@ -7,7 +7,7 @@ const CLIMATE_LABELS: Record<ClimateMode, string> = {
   defrost: 'Dégivrage avant',
 }
 
-const LABELS: Record<CommandType, string> = {
+const LABELS: Record<Command['type'], string> = {
   lock: 'Verrouillage',
   unlock: 'Déverrouillage',
   climate_start: 'Climatisation',
@@ -49,7 +49,7 @@ export function commandOutcome(command: Command): string {
   }
 }
 
-const CONFIRMED: Record<CommandType, string> = {
+const CONFIRMED: Record<Command['type'], string> = {
   lock: 'La voiture est verrouillée.',
   unlock: 'La voiture est déverrouillée.',
   climate_start: 'La voiture indique que la climatisation est active.',

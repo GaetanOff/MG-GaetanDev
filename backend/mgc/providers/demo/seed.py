@@ -72,7 +72,6 @@ class _Simulation:
             tyre_rear_left_bar=2.28,
             tyre_rear_right_bar=2.24,
             climate=Climate.OFF,
-            rear_window_heat=False,
             seat_heat_left=False,
             seat_heat_right=False,
             hybrid_battery_raw=self.rng.randint(48, 82),

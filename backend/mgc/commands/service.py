@@ -46,7 +46,6 @@ _LABELS = {
     CommandType.CLIMATE_START: "Climatisation",
     CommandType.CLIMATE_STOP: "Arrêt de la climatisation",
     CommandType.SEAT_HEAT: "Sièges chauffants",
-    CommandType.REAR_WINDOW_HEAT: "Dégivrage arrière",
     CommandType.FIND_CAR: "Appel de la voiture",
 }
 
@@ -330,7 +329,6 @@ def _check_params(command: VehicleCommand) -> None:
     required = {
         CommandType.CLIMATE_START: isinstance(params.mode, ClimateMode),
         CommandType.SEAT_HEAT: params.left is not None and params.right is not None,
-        CommandType.REAR_WINDOW_HEAT: params.on is not None,
         CommandType.FIND_CAR: params.horn is not None,
     }
     if not required.get(command.type, True):

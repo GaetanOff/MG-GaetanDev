@@ -364,8 +364,6 @@ class FakeGateway:
                     self.status["frontRightSeatHeatLevel"] = min(params.get(18, 0), 1)
                 case "6":
                     self.status["remoteClimateStatus"] = params[19]
-                case "32":
-                    self.status["rmtHtdRrWndSt"] = params[23]
         return {
             "basicVehicleStatus": None if self.control_reply_empty else dict(self.status),
             "gpsPosition": self._gps(),
