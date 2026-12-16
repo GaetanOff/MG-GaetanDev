@@ -756,3 +756,17 @@ async def test_slow_push_service_does_not_slow_the_api(
             assert (await client.get("/api/vehicle")).status_code == 200
         assert time.perf_counter() - started < 1
         assert await asyncio.gather(*burst) == [1] * 12
+
+
+async def test_stopping_waits_for_the_command(demo_settings: Settings) -> None:
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        body = {"type": "lock", "idempotency_key": "avant-arret"}
+        await send(client, "POST", "/api/commands", body)
+        services = services_of(client)
+        await services.commands.shutdown()
+        async with services.sessions() as db:
+            row = await db.scalar(
+                select(Command.status).where(Command.idempotency_key == "avant-arret")
+            )
+        assert row == "confirmed"

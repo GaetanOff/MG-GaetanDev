@@ -71,12 +71,14 @@ class CommandService:
         notifier: Notifier,
         *,
         verify_delays: Sequence[float] = VERIFY_DELAYS_SECONDS,
+        grace_seconds: float = 12,
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._sessions = sessions
         self._vehicles = vehicles
         self._notifier = notifier
         self._verify_delays = verify_delays
+        self._grace_seconds = grace_seconds
         self._clock = clock
         self._submit_lock = asyncio.Lock()
         self._tasks: dict[uuid.UUID, asyncio.Task[None] | None] = {}
@@ -201,6 +203,9 @@ class CommandService:
 
     async def shutdown(self) -> None:
         tasks = [task for task in self._tasks.values() if task is not None]
+        if tasks:
+            # Laisse la commande en cours se conclure, plutôt que de perdre son issue.
+            await asyncio.wait(tasks, timeout=self._grace_seconds)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
