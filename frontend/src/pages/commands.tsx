@@ -1,12 +1,14 @@
 import clsx from 'clsx'
-import { Fan, Flame, Lock, LockOpen, type LucideIcon, Snowflake, Square } from 'lucide-react'
-import type { ComponentType } from 'react'
+import { Lock, LockOpen, type LucideIcon, Square } from 'lucide-react'
+import type { CSSProperties } from 'react'
 import { Link } from 'react-router'
+import { ClimateIcon } from '@/components/climate-icon'
 import { useConfirmedCommand } from '@/components/command-confirm'
 import { Button } from '@/components/ui/button'
 import { SwitchRow } from '@/components/ui/controls'
 import { LoadError, Message, PageTitle, Panel, SectionTitle, Skeleton } from '@/components/ui/states'
 import type { ClimateMode, CommandType, Vehicle } from '@/lib/api'
+import { EFFECTS, useClimateEffect } from '@/lib/climate'
 import { STATUS_LABELS, commandLabel, statusTone } from '@/lib/commands'
 import { formatMoment } from '@/lib/format'
 import { useDashboard, useJournal } from '@/lib/queries'
@@ -164,36 +166,12 @@ function AccessButton({ icon: Icon, label, emphasis, disabled, onClick }: Access
   )
 }
 
-interface Mode {
-  mode: ClimateMode
-  label: string
-  icon: ComponentType<{ className?: string }>
-  tint: string
-}
-
-const MODES: Mode[] = [
-  { mode: 'heat', label: 'Chaud', icon: Flame, tint: 'text-heat' },
-  { mode: 'cool', label: 'Froid', icon: Snowflake, tint: 'text-cool' },
-  { mode: 'fan', label: 'Ventilation', icon: Fan, tint: 'text-accent' },
-  { mode: 'defrost', label: 'Dégivrage', icon: Defrost, tint: 'text-accent' },
+const MODES: { mode: ClimateMode; label: string }[] = [
+  { mode: 'heat', label: 'Chaud' },
+  { mode: 'cool', label: 'Froid' },
+  { mode: 'fan', label: 'Ventilation' },
+  { mode: 'defrost', label: 'Dégivrage' },
 ]
-
-function Defrost({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden
-    >
-      <path d="M2.500 9C8 4.500 16 4.500 21.500 9L19 16c-4.500-2.500-9.500-2.500-14 0ZM8 11v8M12 10.500V20M16 11v8" />
-    </svg>
-  )
-}
 
 interface ClimateProps extends SectionProps {
   offered: ClimateMode[] | null
@@ -202,30 +180,51 @@ interface ClimateProps extends SectionProps {
 function Climate({ vehicle, disabled, run, offered }: ClimateProps) {
   const modes = MODES.filter(({ mode }) => !offered || offered.includes(mode))
   const { climate, interior_temp_c } = vehicle.values
-  const active = climate !== undefined && climate !== 'off'
+  const effect = useClimateEffect(climate)
   return (
     <Panel>
-      <SectionTitle>{active ? 'La climatisation est active' : 'Climatisation'}</SectionTitle>
-      <p className="mt-0.5 text-sm text-muted">
-        {interior_temp_c === undefined
-          ? 'Température intérieure inconnue'
-          : `${interior_temp_c} °C dans l'habitacle`}
-      </p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <SectionTitle>{effect ? EFFECTS[effect].title : 'Climatisation'}</SectionTitle>
+          <p className="mt-0.5 text-sm text-muted">
+            {interior_temp_c === undefined
+              ? 'Température intérieure inconnue'
+              : `${interior_temp_c} °C dans l'habitacle`}
+          </p>
+        </div>
+        {effect && (
+          <span
+            aria-hidden
+            style={{ color: EFFECTS[effect].tint }}
+            className="fade-in grid size-11 shrink-0 place-items-center rounded-full bg-current/12"
+          >
+            <ClimateIcon effect={effect} running className="size-5" />
+          </span>
+        )}
+      </div>
       <div className="mt-5 grid auto-cols-fr grid-flow-col gap-2.5 narrow:gap-1.5">
-        {modes.map(({ mode, label, icon: Icon, tint }) => (
+        {modes.map(({ mode, label }) => (
           <button
             key={mode}
             type="button"
+            aria-pressed={mode === effect}
+            style={{ '--teinte': EFFECTS[mode].tint } as CSSProperties}
             disabled={disabled}
             onClick={() => run({ type: 'climate_start', params: { mode } })}
-            className="tile flex min-h-22 min-w-0 flex-col items-center justify-center gap-2.5 text-[0.8125rem] font-medium disabled:text-muted narrow:tight narrow:text-xs"
+            className={clsx(
+              'tile flex min-h-22 min-w-0 flex-col items-center justify-center gap-2.5 text-[0.8125rem] font-medium narrow:tight narrow:text-xs',
+              mode === effect ? 'tile-running' : 'disabled:text-muted',
+            )}
           >
-            <Icon className={clsx('size-6', disabled ? 'text-muted' : tint)} aria-hidden />
+            <span className={disabled && mode !== effect ? 'text-muted' : 'text-(--teinte)'}>
+              <ClimateIcon effect={mode} running={mode === effect} className="size-6" />
+            </span>
             {label}
           </button>
         ))}
       </div>
       <Button
+        variant={effect ? 'primary' : 'secondary'}
         className="mt-2.5 w-full"
         disabled={disabled}
         onClick={() => run({ type: 'climate_stop' })}

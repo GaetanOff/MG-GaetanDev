@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
+import { ClimateBadge, ClimateIcon } from '@/components/climate-icon'
 import { useConfirmedCommand } from '@/components/command-confirm'
 import { connectionNotice } from '@/components/connection-status'
 import { ButtonLink } from '@/components/ui/button'
@@ -21,18 +22,12 @@ import { LoadError, Message, Panel, Skeleton } from '@/components/ui/states'
 import { BodyMap, describeOpenings } from '@/components/vehicle/body-map'
 import { RangeLine } from '@/components/vehicle/range-line'
 import { VehicleStage } from '@/components/vehicle/vehicle-stage'
-import type { ClimateState, Dashboard, Vehicle } from '@/lib/api'
+import type { Dashboard, Vehicle } from '@/lib/api'
+import { EFFECTS, useClimateEffect } from '@/lib/climate'
 import { useCommandCenter } from '@/lib/command-center'
 import { formatAgo, formatInt, formatMoment, formatTenth } from '@/lib/format'
 import { useNow, useServerLink } from '@/lib/freshness'
 import { useAppConfig, useDashboard, usePreferences } from '@/lib/queries'
-
-const CLIMATE: Record<ClimateState, string> = {
-  off: 'Arrêtée',
-  fan: 'Ventilation',
-  on: 'Active',
-  defrost: 'Dégivrage avant',
-}
 
 // Sur téléphone, la lumière du studio va d'un bord à l'autre.
 const STAGE = '-mx-5 mt-1 lg:mx-auto lg:mt-0 lg:max-w-[56rem]'
@@ -47,10 +42,11 @@ export function DashboardPage() {
 function DashboardView({ dashboard: { connection, vehicle } }: { dashboard: Dashboard }) {
   const { flash } = useCommandCenter()
   const { lost } = useServerLink()
+  const effect = useClimateEffect(vehicle?.values.climate)
   if (!vehicle) return <NoVehicle dashboard={connection} />
 
   const notice = connectionNotice(connection)
-  const { locked, climate } = vehicle.values
+  const { locked } = vehicle.values
   const unlinked = connection.status === 'not_configured'
   const dimmed =
     lost ||
@@ -87,14 +83,19 @@ function DashboardView({ dashboard: { connection, vehicle } }: { dashboard: Dash
               {notice}
             </p>
           )}
+          {effect && !dimmed && (
+            <div className="mt-2.5">
+              <ClimateBadge effect={effect} />
+            </div>
+          )}
           <VehicleStage
             flash={flash}
             dimmed={dimmed}
-            climateActive={climate !== undefined && climate !== 'off'}
+            climate={effect}
             className={STAGE}
           />
         </div>
-        <div className="mt-3 xl:panel xl:mt-6 xl:flex xl:flex-col xl:justify-between xl:p-7">
+        <div className="relative mt-3 xl:panel xl:mt-6 xl:flex xl:flex-col xl:justify-between xl:p-7">
           <Range vehicle={vehicle} />
           <QuickActions vehicle={vehicle} unavailable={unlinked} />
         </div>
@@ -117,6 +118,7 @@ function Range({ vehicle }: { vehicle: Vehicle }) {
 
 function QuickActions({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boolean }) {
   const { run, busy, sheet } = useConfirmedCommand()
+  const effect = useClimateEffect(vehicle.values.climate)
   const locked = vehicle.values.locked ?? false
   const className =
     'flex min-h-21 flex-col items-center justify-center gap-2.5 text-[0.8125rem] font-medium narrow:tight xl:min-h-13.5 xl:flex-row xl:justify-start xl:gap-3.5 xl:px-5 xl:text-base'
@@ -136,7 +138,13 @@ function QuickActions({ vehicle, unavailable }: { vehicle: Vehicle; unavailable:
           {locked ? 'Déverrouiller' : 'Verrouiller'}
         </button>
         <Link to="/commandes" className={clsx(className, 'tile')}>
-          <Thermometer className="size-5.5" aria-hidden />
+          {effect ? (
+            <span style={{ color: EFFECTS[effect].tint }}>
+              <ClimateIcon effect={effect} running className="size-5.5" />
+            </span>
+          ) : (
+            <Thermometer className="size-5.5" aria-hidden />
+          )}
           Climatisation
         </Link>
         <Link to="/localisation" className={clsx(className, 'tile')}>
@@ -154,9 +162,10 @@ function Details({ vehicle }: { vehicle: Vehicle }) {
   const { data: preferences } = usePreferences()
   const [expanded, setExpanded] = useState(false)
   const openings = describeOpenings(values)
+  const effect = useClimateEffect(values.climate)
 
   return (
-    <div className="mt-8 grid gap-4 lg:grid-cols-2 xl:mt-4">
+    <div className="relative mt-8 grid gap-4 lg:grid-cols-2 xl:mt-4">
       <Panel>
         <button
           type="button"
@@ -193,7 +202,11 @@ function Details({ vehicle }: { vehicle: Vehicle }) {
           {values.engine_running !== undefined && (values.engine_running ? 'Allumé' : 'Éteint')}
         </Row>
         <Row icon={Fan} label="Climatisation">
-          {values.climate ? CLIMATE[values.climate] : undefined}
+          {effect ? (
+            <span style={{ color: EFFECTS[effect].tint }}>{EFFECTS[effect].value}</span>
+          ) : (
+            values.climate && 'Arrêtée'
+          )}
         </Row>
         <Row icon={BatteryMedium} label="Batterie 12 V">
           {values.aux_battery_v !== undefined && `${formatTenth(values.aux_battery_v)} V`}

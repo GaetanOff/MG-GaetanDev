@@ -3,6 +3,7 @@ import { niceTicks } from '@/components/charts'
 import { connectionNotice } from '@/components/connection-status'
 import { describeOpenings } from '@/components/vehicle/body-map'
 import { type Command, type CommandStatus, type Connection, type Dashboard, dropUnknown } from '@/lib/api'
+import { climateEffect } from '@/lib/climate'
 import { commandOutcome, statusTone } from '@/lib/commands'
 import {
   formatAgo,
@@ -14,6 +15,45 @@ import {
 } from '@/lib/format'
 
 const now = new Date('2026-12-16T18:00:00')
+
+describe('climatisation', () => {
+  const command = (created_at: string, change: Partial<Command> = {}): Command => ({
+    id: created_at,
+    type: 'climate_start',
+    params: { mode: 'heat' },
+    status: 'confirmed',
+    error_code: null,
+    detail: null,
+    created_at,
+    sent_at: null,
+    accepted_at: null,
+    finished_at: null,
+    ...change,
+  })
+  const heat = command('2026-12-16T17:40:00Z')
+
+  it('croit la voiture quand elle est précise, arrêt compris', () => {
+    expect(climateEffect('off', [heat])).toBeNull()
+    expect(climateEffect(undefined, [heat])).toBeNull()
+    expect(climateEffect('fan', [heat])).toBe('fan')
+  })
+
+  it('distingue chaud et froid par la dernière commande confirmée', () => {
+    const cool = command('2026-12-16T17:50:00Z', { params: { mode: 'cool' } })
+    expect(climateEffect('on', [heat, cool])).toBe('cool')
+    expect(climateEffect('on', [heat, { ...cool, status: 'failed' }])).toBe('heat')
+    expect(climateEffect('on', [heat, { ...cool, status: 'processing' }])).toBe('heat')
+  })
+
+  it('ne devine pas quand rien ne tranche', () => {
+    const later = '2026-12-16T17:50:00Z'
+    expect(climateEffect('on', [])).toBe('on')
+    expect(climateEffect('on', [heat, command(later, { type: 'climate_stop', params: {} })])).toBe('on')
+    expect(
+      climateEffect('on', [heat, command(later, { params: { mode: 'cool' }, status: 'unconfirmed' })]),
+    ).toBe('on')
+  })
+})
 
 describe('dates', () => {
   it('compte en jours de calendrier, pas en tranches de 24 h', () => {

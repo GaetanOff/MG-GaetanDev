@@ -1,13 +1,16 @@
-import { motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import large from '@/assets/mg3-1620.webp'
 import small from '@/assets/mg3-840.webp'
+import { ClimateScene } from '@/components/vehicle/climate-scene'
+import { type ClimateEffect, EFFECTS } from '@/lib/climate'
 
 interface VehicleStageProps {
   /** Incrémenté à chaque verrouillage confirmé : les clignotants répondent. */
   flash?: number
   /** Données absentes ou anciennes : la voiture reste visible, mais éteinte. */
   dimmed?: boolean
-  climateActive?: boolean
+  /** Chauffage, froid ou ventilation en marche. */
+  climate?: ClimateEffect | null
   className?: string
 }
 
@@ -22,9 +25,31 @@ const INDICATORS = [
   { left: '27.8%', top: '28%', width: '9%', strength: 0.9 },
 ]
 
-export function VehicleStage({ flash = 0, dimmed, climateActive, className }: VehicleStageProps) {
+export function VehicleStage({ flash = 0, dimmed, climate, className }: VehicleStageProps) {
+  // Une voiture éteinte à l'écran ne peut pas sembler chauffer.
+  const effect = dimmed ? null : climate
   return (
     <div className={`studio ${dimmed ? '[--sol:0.35]' : ''} ${className ?? ''}`}>
+      <AnimatePresence>
+        {effect && (
+          <motion.div
+            key={effect}
+            aria-hidden
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.8 }}
+            className="pointer-events-none absolute inset-x-0 top-[62%] -bottom-[16%] -z-1"
+          >
+            <div
+              className="breathe size-full"
+              style={{
+                background: `radial-gradient(50% 50%, color-mix(in srgb, ${EFFECTS[effect].tint} 50%, transparent), color-mix(in srgb, ${EFFECTS[effect].tint} 18%, transparent) 55%, transparent)`,
+              }}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
       <div className="relative mx-auto aspect-[1620/840] short:max-w-96">
         <motion.img
           src={large}
@@ -52,12 +77,20 @@ export function VehicleStage({ flash = 0, dimmed, climateActive, className }: Ve
             ))}
           </motion.div>
         )}
-        {climateActive && (
-          <div
-            aria-hidden
-            className="absolute top-[7%] left-[38%] h-[20%] w-[30%] animate-pulse rounded-[50%] bg-[radial-gradient(closest-side,rgb(213_217_221/0.28),transparent)] mix-blend-screen"
-          />
-        )}
+        <AnimatePresence>
+          {effect && (
+            <motion.div
+              key={effect}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.8 }}
+              className="absolute inset-0"
+            >
+              <ClimateScene effect={effect} />
+            </motion.div>
+          )}
+        </AnimatePresence>
         {flash > 0 && (
           <div key={flash} aria-hidden className="hazard">
             {INDICATORS.map((light) => (
