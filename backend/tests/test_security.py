@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import text
 
 from mgc.core.config import AppMode, Settings, get_settings
 from mgc.core.crypto import SecretBox, SecretDecryptionError, generate_master_key
@@ -221,3 +222,31 @@ async def test_interface_and_headers(demo_settings: Settings, tmp_path: Path) ->
 
         huge = await client.post("/api/auth/login", content=b"x" * 70_000, headers=WRITE_HEADERS)
         assert huge.status_code == 413
+
+
+async def test_instance_lock_is_taken_back(
+    demo_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PostgreSQL redémarre : le verrou est repris, sauf si une autre instance l'a déjà."""
+    monkeypatch.setattr("mgc.services._INSTANCE_LOCK_WAIT_SECONDS", 1)
+
+    async def cut(services: Services) -> None:
+        async with services.engine.connect() as connection:
+            await connection.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_locks "
+                    "WHERE locktype = 'advisory' AND pid <> pg_backend_pid()"
+                )
+            )
+
+    first, second = Services(demo_settings), Services(demo_settings)
+    await first.start()
+    await cut(first)
+    assert await first.check_lock() is True
+    with pytest.raises(StartupError, match="autre instance"):
+        await second.start()
+    await cut(first)
+    assert await second._try_lock() is True
+    assert await first.check_lock() is False
+    await second.stop()
+    await first.stop()
