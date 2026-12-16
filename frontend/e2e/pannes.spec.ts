@@ -116,3 +116,17 @@ test('une page HTML à la place des données donne un message, pas un chargement
   await expect(page.getByText(/Réponse illisible/)).toBeVisible()
   expect(errors).toEqual([])
 })
+
+test('un fichier absent du serveur n’emporte pas toute l’application', async ({ page }) => {
+  await page.route(/assets\/(location-map|stats)-.*\.js/, (route) =>
+    route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }),
+  )
+  await page.getByRole('link', { name: 'Carte' }).first().click()
+  await expect(page.getByText('La carte ne se charge pas')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Dernière position connue' })).toBeVisible()
+  await page.getByRole('link', { name: 'Statistiques' }).first().click()
+  await expect(page.getByText('Les statistiques ne se chargent pas')).toBeVisible()
+  await page.unrouteAll()
+  await page.getByRole('button', { name: 'Recharger' }).click()
+  await expect(page.getByText('Distance par jour')).toBeVisible()
+})
