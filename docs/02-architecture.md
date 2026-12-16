@@ -123,6 +123,16 @@ Turnstile est vérifié par le serveur avant le compteur d'essais du compte : sa
 ne peut ni deviner le mot de passe, ni bloquer votre connexion en multipliant les échecs. Si Cloudflare ne
 répond pas, les nouvelles connexions sont refusées ; les sessions ouvertes continuent.
 
+## Ce que voient les tiers
+
+| Service | Quand | Ce qu'il apprend |
+|---|---|---|
+| MG | En permanence | Tout ce que la voiture lui envoie déjà, plus vos commandes |
+| OpenFreeMap | À l'ouverture de la carte | L'adresse IP de l'appareil, celle de votre site, et le quartier affiché |
+| Apple Plans | Si vous touchez « Y aller à pied » | La position exacte |
+| Apple, Google, Mozilla, Microsoft | À chaque notification | L'heure et votre contact `VAPID_SUBJECT`. Le contenu est chiffré |
+| Cloudflare | Sur la page de connexion, si Turnstile est activé | L'adresse IP et le navigateur |
+
 ## Risques acceptés
 
 - L'API n'est pas officielle et peut changer du jour au lendemain.
