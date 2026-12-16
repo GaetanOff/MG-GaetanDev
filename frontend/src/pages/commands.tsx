@@ -5,8 +5,8 @@ import { Link } from 'react-router'
 import { ClimateIcon } from '@/components/climate-icon'
 import { useConfirmedCommand } from '@/components/command-confirm'
 import { Button } from '@/components/ui/button'
-import { SwitchRow } from '@/components/ui/controls'
 import { LoadError, Message, PageTitle, Panel, SectionTitle, Skeleton } from '@/components/ui/states'
+import { HeatedSeats } from '@/components/vehicle/heated-seats'
 import type { ClimateMode, CommandType, Vehicle } from '@/lib/api'
 import { EFFECTS, useClimateEffect } from '@/lib/climate'
 import { STATUS_LABELS, commandLabel, statusTone } from '@/lib/commands'
@@ -57,7 +57,18 @@ function Commands({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boo
         )}
       </div>
       <div className="grid min-w-0 gap-4">
-        {has('seat_heat') && <HeatedSeats vehicle={vehicle} disabled={disabled} run={run} />}
+        {has('seat_heat') && (
+          <Panel>
+            <SectionTitle>Sièges chauffants</SectionTitle>
+            <div className="mt-5">
+              <HeatedSeats
+                values={vehicle.values}
+                disabled={disabled}
+                onChange={(params) => run({ type: 'seat_heat', params })}
+              />
+            </div>
+          </Panel>
+        )}
         {has('find_car') && (
           <Panel>
             <SectionTitle>Retrouver la voiture</SectionTitle>
@@ -232,31 +243,6 @@ function Climate({ vehicle, disabled, run, offered }: ClimateProps) {
         <Square className="size-3.5 fill-current" aria-hidden />
         Arrêter
       </Button>
-    </Panel>
-  )
-}
-
-function HeatedSeats({ vehicle, disabled, run }: SectionProps) {
-  const { seat_heat_left, seat_heat_right } = vehicle.values
-  const left = seat_heat_left ?? false
-  const right = seat_heat_right ?? false
-  return (
-    <Panel>
-      <SectionTitle>Confort</SectionTitle>
-      <div className="mt-1 -mb-4 divide-y divide-line">
-        <SwitchRow
-          label="Siège conducteur chauffant"
-          checked={left}
-          disabled={disabled}
-          onChange={(on) => run({ type: 'seat_heat', params: { left: on, right } })}
-        />
-        <SwitchRow
-          label="Siège passager chauffant"
-          checked={right}
-          disabled={disabled}
-          onChange={(on) => run({ type: 'seat_heat', params: { left, right: on } })}
-        />
-      </div>
     </Panel>
   )
 }

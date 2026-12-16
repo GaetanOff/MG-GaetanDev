@@ -83,6 +83,17 @@ function Tyre({ label, bar, className }: { label: string; bar?: number; classNam
   )
 }
 
+/** Siège avant vu à travers le toit, seulement quand il chauffe. */
+function WarmSeat({ x }: { x: number }) {
+  return (
+    <g className="seat-glow fill-heat">
+      <rect x={x - 17} y="186" width="34" height="44" rx="13" fillOpacity="0.2" />
+      <rect x={x - 11} y="193" width="22" height="20" rx="6" fillOpacity="0.75" />
+      <rect x={x - 11} y="215" width="22" height="8" rx="4" />
+    </g>
+  )
+}
+
 /** Vue de dessus, avant en haut : portes, coffre, vitre conducteur et pneus. */
 export function BodyMap({ values }: { values: VehicleValues }) {
   const windowOpen = values.window_driver
@@ -121,6 +132,8 @@ export function BodyMap({ values }: { values: VehicleValues }) {
           <path d="M67 288c16 6 50 6 66 0l8 20c-14 10-68 10-82 0Z" />
         </g>
         <path d="M67 176c16-5 50-5 66 0v106c-16 5-50 5-66 0Z" className="fill-[url(#toit)]" />
+        {values.seat_heat_left && <WarmSeat x={84} />}
+        {values.seat_heat_right && <WarmSeat x={116} />}
         <path
           d="M57 58c4-8 9-12 16-14M143 58c-4-8-9-12-16-14"
           className="fill-none stroke-accent"

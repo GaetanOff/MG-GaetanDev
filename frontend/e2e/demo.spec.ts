@@ -95,11 +95,30 @@ test('le chauffage prévient du risque en garage fermé', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Le chauffage est actif' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Chaud' })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('link', { name: 'Voiture' }).first().click()
-  await expect(page.getByText('Le chauffage est actif')).toBeVisible()
+  await expect(page.getByText('Chauffage actif')).toBeVisible()
   await expect(page.locator('[data-climate=heat]')).toBeVisible()
   await page.getByRole('link', { name: 'Commandes' }).first().click()
   await page.getByRole('button', { name: 'Arrêter' }).click()
   await expect(page.getByText('La climatisation est arrêtée.')).toBeVisible()
+})
+
+test('un siège chauffe quand la voiture l’a confirmé, et l’accueil le signale', async ({ page }) => {
+  await page.goto('/commandes')
+  const driver = page.getByRole('switch', { name: 'Siège conducteur chauffant' })
+  const passenger = page.getByRole('switch', { name: 'Siège passager chauffant' })
+  await expect(driver).not.toBeChecked()
+  await driver.click()
+  // Envoyé n'est pas allumé.
+  await expect(driver).toContainText('Allumage…')
+  await expect(driver).not.toBeChecked()
+  await expect(passenger).toContainText('Éteint')
+  await expect(driver).toBeChecked()
+  await expect(passenger).not.toBeChecked()
+  await page.getByRole('link', { name: 'Voiture' }).first().click()
+  await expect(page.getByText('Siège conducteur chauffant')).toBeVisible()
+  await page.getByRole('link', { name: 'Commandes' }).first().click()
+  await driver.click()
+  await expect(driver).not.toBeChecked()
 })
 
 test('un échec reste affiché et n’est jamais présenté comme un succès', async ({ page }) => {

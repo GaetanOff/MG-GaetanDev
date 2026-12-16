@@ -347,6 +347,52 @@
   animation: air-stream 2.6s ease-in-out infinite;
 }
 
+/* Sièges : le filament s'allume de l'assise au dossier, puis respire. */
+@utility seat-filament {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 1.6s var(--ease-out-soft);
+
+  @starting-style {
+    stroke-dashoffset: 105;
+  }
+}
+
+/* La chaleur rayonne du siège, au lieu de teinter toute la tuile. */
+@utility seat-warm {
+  background:
+    radial-gradient(58% 52% at 50% 42%, rgb(242 162 124 / 0.42), rgb(242 162 124 / 0.12) 60%, transparent),
+    linear-gradient(180deg, #262b30, #1d2125);
+  box-shadow:
+    inset 0 0 0 1.5px rgb(242 162 124 / 0.5),
+    0 10px 28px -14px var(--color-heat);
+}
+
+@utility seat-cold {
+  stroke-dashoffset: 105;
+}
+
+@keyframes seat-glow {
+  50% {
+    opacity: 0.68;
+  }
+}
+
+@utility seat-glow {
+  animation: seat-glow 3.6s ease-in-out 1.6s infinite;
+}
+
+@keyframes seat-pending {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* En attente de la voiture : le filament hésite, il n'est pas encore allumé. */
+@utility seat-pending {
+  opacity: 0.2;
+  animation: seat-pending 1s ease-in-out infinite;
+}
+
 @keyframes rise {
   from {
     transform: translateY(100%);

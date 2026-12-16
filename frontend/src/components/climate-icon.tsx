@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import { Fan, Flame, Snowflake, Thermometer } from 'lucide-react'
 import type { ComponentType } from 'react'
+import { StatusBadge } from '@/components/status-badge'
 import { type ClimateEffect, EFFECTS } from '@/lib/climate'
 
 function Defrost({ className }: { className?: string }) {
@@ -48,15 +49,13 @@ export function ClimateIcon({ effect, running, className }: ClimateIconProps) {
   return <Icon className={clsx(className, running && MOTION[effect])} aria-hidden />
 }
 
-/** Annonce discrète de ce qui tourne, à la couleur du mode. */
 export function ClimateBadge({ effect }: { effect: ClimateEffect }) {
   return (
-    <p
-      style={{ color: EFFECTS[effect].tint }}
-      className="fade-in flex w-fit items-center gap-2 rounded-full bg-current/12 py-1.5 pr-3.5 pl-3 text-sm font-medium"
+    <StatusBadge
+      tint={EFFECTS[effect].tint}
+      icon={<ClimateIcon effect={effect} running className="size-4" />}
     >
-      <ClimateIcon effect={effect} running className="size-4" />
-      {EFFECTS[effect].title}
-    </p>
+      {EFFECTS[effect].badge}
+    </StatusBadge>
   )
 }

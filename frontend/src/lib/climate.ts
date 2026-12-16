@@ -5,12 +5,40 @@ import { useJournal } from '@/lib/queries'
 /** Ce qui tourne. 'on' : climatisation active, sans savoir si elle chauffe ou refroidit. */
 export type ClimateEffect = ClimateMode | 'on'
 
-export const EFFECTS: Record<ClimateEffect, { title: string; value: string; tint: string }> = {
-  heat: { title: 'Le chauffage est actif', value: 'Chaud', tint: 'var(--color-heat)' },
-  cool: { title: 'La climatisation est active', value: 'Froid', tint: 'var(--color-cool)' },
-  fan: { title: 'La ventilation est active', value: 'Ventilation', tint: 'var(--color-accent)' },
-  defrost: { title: 'Le dégivrage est actif', value: 'Dégivrage avant', tint: 'var(--color-cool)' },
-  on: { title: 'La climatisation est active', value: 'Active', tint: 'var(--color-accent)' },
+export const EFFECTS: Record<
+  ClimateEffect,
+  { title: string; badge: string; value: string; tint: string }
+> = {
+  heat: {
+    title: 'Le chauffage est actif',
+    badge: 'Chauffage actif',
+    value: 'Chaud',
+    tint: 'var(--color-heat)',
+  },
+  cool: {
+    title: 'La climatisation est active',
+    badge: 'Climatisation active',
+    value: 'Froid',
+    tint: 'var(--color-cool)',
+  },
+  fan: {
+    title: 'La ventilation est active',
+    badge: 'Ventilation active',
+    value: 'Ventilation',
+    tint: 'var(--color-accent)',
+  },
+  defrost: {
+    title: 'Le dégivrage est actif',
+    badge: 'Dégivrage actif',
+    value: 'Dégivrage avant',
+    tint: 'var(--color-cool)',
+  },
+  on: {
+    title: 'La climatisation est active',
+    badge: 'Climatisation active',
+    value: 'Active',
+    tint: 'var(--color-accent)',
+  },
 }
 
 /**

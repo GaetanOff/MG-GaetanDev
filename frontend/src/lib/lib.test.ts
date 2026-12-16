@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { niceTicks } from '@/components/charts'
 import { connectionNotice } from '@/components/connection-status'
 import { describeOpenings } from '@/components/vehicle/body-map'
+import { describeHeatedSeats } from '@/components/vehicle/heated-seats'
 import { type Command, type CommandStatus, type Connection, type Dashboard, dropUnknown } from '@/lib/api'
 import { climateEffect } from '@/lib/climate'
 import { commandOutcome, statusTone } from '@/lib/commands'
@@ -52,6 +53,16 @@ describe('climatisation', () => {
     expect(
       climateEffect('on', [heat, command(later, { params: { mode: 'cool' }, status: 'unconfirmed' })]),
     ).toBe('on')
+  })
+})
+
+describe('sièges chauffants', () => {
+  it('nomme le siège qui chauffe, et se tait quand la voiture ne dit rien', () => {
+    expect(describeHeatedSeats({ seat_heat_left: true, seat_heat_right: true })).toBe('Sièges chauffants')
+    expect(describeHeatedSeats({ seat_heat_left: true, seat_heat_right: false })).toBe('Siège conducteur')
+    expect(describeHeatedSeats({ seat_heat_right: true })).toBe('Siège passager')
+    expect(describeHeatedSeats({ seat_heat_left: false, seat_heat_right: false })).toBeNull()
+    expect(describeHeatedSeats({})).toBeNull()
   })
 })
 

@@ -20,6 +20,7 @@ import { connectionNotice } from '@/components/connection-status'
 import { ButtonLink } from '@/components/ui/button'
 import { LoadError, Message, Panel, Skeleton } from '@/components/ui/states'
 import { BodyMap, describeOpenings } from '@/components/vehicle/body-map'
+import { HeatedSeatsBadge } from '@/components/vehicle/heated-seats'
 import { RangeLine } from '@/components/vehicle/range-line'
 import { VehicleStage } from '@/components/vehicle/vehicle-stage'
 import type { Dashboard, Vehicle } from '@/lib/api'
@@ -83,9 +84,10 @@ function DashboardView({ dashboard: { connection, vehicle } }: { dashboard: Dash
               {notice}
             </p>
           )}
-          {effect && !dimmed && (
-            <div className="mt-2.5">
-              <ClimateBadge effect={effect} />
+          {!dimmed && (
+            <div className="mt-2.5 flex flex-wrap gap-2 empty:hidden">
+              {effect && <ClimateBadge effect={effect} />}
+              <HeatedSeatsBadge values={vehicle.values} />
             </div>
           )}
           <VehicleStage
