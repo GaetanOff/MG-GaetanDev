@@ -154,3 +154,19 @@ test('un serveur lent laisse un message à l’écran, au démarrage et à l’e
   release()
   await expect(page.getByText('Confirmée', { exact: true })).toBeVisible()
 })
+
+test('deux touchers dans la même fraction de seconde n’envoient qu’une commande', async ({ page }) => {
+  const posts: string[] = []
+  page.on('request', (r) => r.method() === 'POST' && posts.push(r.url()))
+  await page.getByRole('button', { name: 'Déverrouiller' }).click()
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Déverrouiller' })
+    .evaluate((button: HTMLButtonElement) => {
+      button.click()
+      button.click()
+    })
+  await expect(page.getByText('Confirmée', { exact: true })).toBeVisible()
+  expect(posts.filter((url) => url.endsWith('/api/commands'))).toHaveLength(1)
+  await expect(page.getByText(/non envoyée/)).toHaveCount(0)
+})

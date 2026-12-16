@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, createContext, use, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, createContext, use, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ApiError, type Command, isCommandActive } from '@/lib/api'
 import { commandLabel } from '@/lib/commands'
@@ -84,6 +84,7 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer)
   }, [client, finishedId, confirmed, isLock])
 
+  const inFlight = useRef(false)
   const busy = isPending || lost !== null || isCommandActive(command)
   const value = useMemo<CommandCenter>(
     () => ({
@@ -93,6 +94,9 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
       flash,
       dismiss: () => setTrackedId(null),
       send: async (request) => {
+        // `busy` ne change qu'au prochain affichage : deux touchers rapides passeraient.
+        if (inFlight.current) return
+        inFlight.current = true
         const key = newKey()
         const label = commandLabel({ type: request.type, params: request.params ?? {} })
         setTrackedId(null)
@@ -115,6 +119,7 @@ export function CommandCenterProvider({ children }: { children: ReactNode }) {
             description: error instanceof Error ? error.message : undefined,
           })
         } finally {
+          inFlight.current = false
           setSending(null)
         }
       },
