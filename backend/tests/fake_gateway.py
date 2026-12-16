@@ -358,12 +358,10 @@ class FakeGateway:
                 case "2":
                     self.status["lockStatus"] = 0
                 case "5":
-                    # Comme sur certaines MG : deux sièges dans une requête, rien ne se passe.
-                    if not {17, 18} <= params.keys():
-                        seat = (
-                            "frontLeftSeatHeatLevel" if 17 in params else "frontRightSeatHeatLevel"
-                        )
-                        self.status[seat] = params.get(17, params.get(18))
+                    # Comme la MG3 Hybrid+ : la requête règle les deux sièges, et un siège absent
+                    # s'éteint. Elle répond 1 pour « allumé », quelle que soit la valeur.
+                    self.status["frontLeftSeatHeatLevel"] = min(params.get(17, 0), 1)
+                    self.status["frontRightSeatHeatLevel"] = min(params.get(18, 0), 1)
                 case "6":
                     self.status["remoteClimateStatus"] = params[19]
                 case "32":

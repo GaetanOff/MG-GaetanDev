@@ -144,6 +144,16 @@ qu'elle souffle. Tant qu'elle tourne, les autres commandes peuvent être refusé
 **Le moteur peut démarrer.** C'est constaté en chauffage sur le MG ZS Hybrid+, qui partage le même système
 hybride. L'application avertit donc de ne jamais lancer la climatisation dans un local fermé.
 
+### Sièges chauffants
+
+Les deux sièges partent dans **la même requête**, avec 3 pour « allumé » et 0 pour « éteint ». La voiture
+répond ensuite 1 ou 0. C'est ce qu'envoie l'application officielle sur le MG ZS Hybrid+, qui partage le
+système hybride et la même configuration `HeatedSeat=2`
+([ticket 441](https://github.com/townsmcp/mg-saic-ha/issues/441)).
+
+Envoyer un siège par requête, comme le demande une MG4 électrique, ne convient pas : constaté sur une vraie
+MG3 Hybrid+, un seul siège restait allumé.
+
 ### Alertes et démarrages
 
 MG dépose ses messages dans une boîte liée au compte. MG Companion la lit chaque minute, sans marquer

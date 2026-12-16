@@ -238,7 +238,11 @@ def _is_outage(exc: SaicApiException) -> bool:
 
 def translate(exc: SaicApiException) -> ProviderError:
     """Traduit une erreur du client SAIC."""
-    logger.info("saic_call_failed", extra={"return_code": exc.return_code})
+    details: dict[str, object] = {"return_code": exc.return_code}
+    if not _is_outage(exc):
+        # Le motif donné par MG, sans donnée personnelle. Une panne, elle, renvoie n'importe quoi.
+        details["reason"] = " ".join(exc.saic_message.split())[:160]
+    logger.info("saic_call_failed", extra=details)
     if isinstance(exc, SaicApiRetryException):
         # La voiture n'a pas répondu dans les 30 s : la demande a pu aboutir quand même.
         return VehicleUnreachable(outcome_unknown=True)
