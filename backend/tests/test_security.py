@@ -5,7 +5,7 @@ import json
 import logging
 import subprocess
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
@@ -298,3 +298,11 @@ def test_only_this_machine_is_local() -> None:
                 master_key=generate_master_key(),  # type: ignore[arg-type]
                 public_origin=f"http://{host}",
             )
+
+
+@pytest.mark.parametrize("damage", [lambda t: t[:-3], lambda t: t[:8], lambda t: "é" + t])
+def test_damaged_secret_is_unreadable_not_fatal(damage: Callable[[str], str]) -> None:
+    """L'application doit démarrer, pour qu'on puisse ressaisir le compte MG."""
+    secrets = box()
+    with pytest.raises(SecretDecryptionError):
+        secrets.decrypt(damage(secrets.encrypt("motdepasse", context="a")), context="a")
