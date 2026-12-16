@@ -3,6 +3,8 @@ import { del, post } from '@/lib/api'
 export type PushSupport =
   | 'ready'
   | 'subscribed'
+  /** L'appareil est abonné, mais le serveur n'a pas pu le confirmer. */
+  | 'unconfirmed'
   | 'denied'
   /** iOS n'autorise les notifications qu'une fois l'app sur l'écran d'accueil. */
   | 'install-first'
@@ -25,7 +27,28 @@ export async function getPushSupport(): Promise<PushSupport> {
   if (Notification.permission === 'denied') return 'denied'
   const registration = await navigator.serviceWorker.getRegistration()
   const subscription = await registration?.pushManager.getSubscription()
-  return subscription ? 'subscribed' : 'ready'
+  if (!subscription) return 'ready'
+  return (await register(subscription)) ? 'subscribed' : 'unconfirmed'
+}
+
+/**
+ * Redonne l'abonnement au serveur, qui a pu l'oublier : base restaurée, ou service de notification
+ * momentanément en erreur. Safari ne prévient pas quand un abonnement change.
+ */
+async function register(subscription: PushSubscription): Promise<boolean> {
+  const { endpoint, keys } = subscription.toJSON()
+  return post('/notifications/push', { endpoint, keys }).then(
+    () => true,
+    () => false,
+  )
+}
+
+/** À chaque ouverture, sans rien demander à l'utilisateur. */
+export async function refreshPushSubscription(): Promise<void> {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
+  const registration = await navigator.serviceWorker.getRegistration()
+  const subscription = await registration?.pushManager.getSubscription()
+  if (subscription) await register(subscription)
 }
 
 function decodeKey(key: string): Uint8Array<ArrayBuffer> {

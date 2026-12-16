@@ -330,7 +330,9 @@ function MgAlarms() {
 
 const PUSH_TEXT: Record<PushSupport, string> = {
   ready: 'Recevez les alertes sur cet appareil, même application fermée.',
-  subscribed: 'Cet appareil reçoit les alertes.',
+  subscribed: 'Cet appareil est inscrit sur votre serveur et reçoit les alertes.',
+  unconfirmed:
+    "Votre serveur n'a pas confirmé l'inscription de cet appareil : il ne reçoit peut-être pas les alertes.",
   denied:
     "Les notifications sont bloquées pour cette application. Réautorisez-les dans les réglages de l'appareil.",
   'install-first':
@@ -380,7 +382,7 @@ function PushRow() {
     <>
       <p className="text-sm text-muted">{PUSH_TEXT[support]}</p>
       <div className="mt-3 flex gap-2.5 empty:hidden">
-        {support === 'ready' && (
+        {(support === 'ready' || support === 'unconfirmed') && (
           <Button
             variant="primary"
             pending={pending}

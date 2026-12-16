@@ -1,4 +1,4 @@
-import { lazy, useMemo } from 'react'
+import { lazy, useEffect, useMemo } from 'react'
 import { RouterProvider, createBrowserRouter } from 'react-router'
 import { Shell } from '@/components/shell'
 import { LoadError, Message } from '@/components/ui/states'
@@ -6,6 +6,7 @@ import { Button, ButtonLink } from '@/components/ui/button'
 import { Unavailable } from '@/components/unavailable'
 import type { User } from '@/lib/api'
 import { CommandCenterProvider } from '@/lib/command-center'
+import { refreshPushSubscription } from '@/lib/push'
 import { useUser } from '@/lib/queries'
 import { reloadApp } from '@/lib/update'
 import { CommandsPage } from '@/pages/commands'
@@ -64,6 +65,9 @@ function SignedIn({ user }: { user: User }) {
       ]),
     [user],
   )
+  useEffect(() => {
+    refreshPushSubscription().catch(() => undefined)
+  }, [])
   return (
     <CommandCenterProvider>
       <RouterProvider router={router} />
