@@ -72,6 +72,9 @@ voiture au lieu d'annoncer un échec ou un succès.
 | Code | Sens | Traitement |
 |---|---|---|
 | 401, 403 | Session perdue | Pause de 15 min, sauf si vous agissez vous-même |
+| 403 « time setting » | Horloge du serveur décalée | Expliqué, reprise dès qu'elle est juste |
+| 5 | Fonctions à distance restreintes par MG | Échec avec le message de MG |
+| 5xx, réponse illisible | Panne de MG | Nouvel essai, identifiants hors de cause |
 | 3 | Autre commande en cours (climatisation active, par exemple) | Échec expliqué |
 | 4 | Voiture injoignable | « Véhicule indisponible » |
 | 6 | Service MG indisponible | Nouvel essai plus tard |

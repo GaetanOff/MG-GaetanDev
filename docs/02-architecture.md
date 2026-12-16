@@ -70,7 +70,9 @@ queued ─▶ sent ─▶ processing ─┬─▶ confirmed    l'état relu corr
 ```
 
 - Aucune commande n'est rejouée après un délai dépassé, car elle a pu être exécutée.
-- Un jeton expiré est le seul cas de renvoi : le serveur a refusé la requête avant de la transmettre.
+- Un jeton expiré est le seul cas de renvoi, et seulement si MG n'avait pas encore accepté la commande.
+- Si la réponse du serveur se perd en route, l'interface cherche la commande par sa clé. Elle ne la renvoie pas.
+- Un état antérieur à la commande ne la confirme jamais.
 - Une clé d'idempotence évite les doubles envois quand le réseau mobile coupe.
 - Au redémarrage, une commande restée en cours devient `unconfirmed`.
 
@@ -111,7 +113,8 @@ L'historique commence à la première synchronisation. Rien n'est reconstitué a
 | Vol des identifiants MG | AES-256-GCM, clé hors de la base, jamais renvoyés au navigateur |
 | Vol de session | Jeton aléatoire de 256 bits, seul son SHA-256 est stocké, cookie `__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict` |
 | CSRF | `SameSite=Strict`, contrôle de `Origin` et en-tête dédié obligatoire |
-| Force brute | Argon2id, limitation par IP et par compte, Cloudflare Turnstile en option |
+| Force brute | Argon2id, limitation par réseau et par compte, Cloudflare Turnstile en option |
+| Téléphone perdu | Appareil déconnecté depuis Réglages, notifications coupées avec lui, mot de passe en option pour déverrouiller |
 | Commande non voulue | Session obligatoire, confirmation exigée aussi côté serveur, limitation de débit |
 | Fuite dans les journaux | Journaux du client SAIC coupés, filtre de masquage global |
 | Injection de script | CSP stricte. Seul script tiers : Turnstile, s'il est activé, sur la page de connexion |
