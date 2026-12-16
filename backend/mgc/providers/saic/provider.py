@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from saic_ismart_client_ng import SaicApi
 from saic_ismart_client_ng.api.vehicle import VehicleControlResp, VinInfo
@@ -32,6 +34,7 @@ from mgc.providers.saic.mapper import (
     MG3_SERIES,
     SensorMap,
     model_config,
+    read_entry,
     to_alarm_switches,
     to_identity,
     to_message,
@@ -61,6 +64,13 @@ _FAN_SETTLE_SECONDS = 3.0
 _MAX_LIVE_AGE = timedelta(minutes=15)
 _MESSAGE_PAGE_SIZE = 10
 _MESSAGE_PAGES = 3
+
+
+@dataclass
+class _Mailbox:
+    """Page de messages, sans interprétation : un seul message mal formé ferait tout rejeter."""
+
+    messages: list[Any] | None = None
 
 
 class SaicVehicleProvider(VehicleProvider):
@@ -143,15 +153,24 @@ class SaicVehicleProvider(VehicleProvider):
         found: dict[str, VehicleMessage] = {}
         for page in range(1, _MESSAGE_PAGES + 1):
             reply = await self._session.call(
-                lambda api, page=page: api.get_alarm_list(  # type: ignore[misc]
-                    page_num=page, page_size=_MESSAGE_PAGE_SIZE
+                lambda api, page=page: api.execute_api_call_with_optional_result(  # type: ignore[misc]
+                    "GET",
+                    "/message/list",
+                    params={
+                        "pageNum": page,
+                        "pageSize": _MESSAGE_PAGE_SIZE,
+                        "messageGroup": "ALARM",
+                    },
+                    out_type=_Mailbox,
                 ),
                 user_initiated=False,
             )
-            entries = reply.messages if reply else []
-            for entry in entries:
-                message = to_message(entry, now=self._clock())
-                if message is None:
+            entries = (reply.messages if reply else None) or []
+            for raw in entries:
+                entry = read_entry(raw)
+                message = to_message(entry, now=self._clock()) if entry else None
+                if entry is None or message is None:
+                    logger.warning("mg_message_unreadable")
                     continue
                 if message.id == until_id:
                     return list(found.values())

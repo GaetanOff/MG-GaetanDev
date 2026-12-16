@@ -18,7 +18,7 @@ from mgc.core.config import Settings
 from mgc.core.db import SessionFactory, utcnow
 from mgc.notifications.models import Event, EventType
 from mgc.notifications.service import Notifier
-from mgc.providers.base import ProviderError
+from mgc.providers.base import ProviderError, SessionTakenOver
 from mgc.vehicle.domain import MessageKind, VehicleMessage
 from mgc.vehicle.models import Vehicle
 from mgc.vehicle.service import VehicleService
@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 # Un démarrage ancien n'apprend plus rien. Une alerte reste utile, même reçue en retard.
 _START_FRESHNESS = timedelta(minutes=30)
 _LATE = timedelta(minutes=10)
+# Un quart d'heure au rythme par défaut.
+_FAILURES_BEFORE_ALERT = 15
 
 
 class MessageWatcher:
@@ -49,6 +51,7 @@ class MessageWatcher:
         self._clock = clock
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
+        self._failures = 0
 
     def start(self) -> None:
         if self._settings.saic_message_poll_seconds > 0:
@@ -65,6 +68,7 @@ class MessageWatcher:
                 await self.check()
             except Exception:
                 logger.exception("message_check_failed")
+                await self._count_failure()
             await asyncio.sleep(self._settings.saic_message_poll_seconds)
 
     async def check(self) -> None:
@@ -83,14 +87,41 @@ class MessageWatcher:
             except ProviderError as exc:
                 # La synchronisation régulière signale déjà les pannes : pas de doublon ici.
                 logger.info("message_check_skipped", extra={"code": exc.code})
+                if not isinstance(exc, SessionTakenOver):
+                    await self._count_failure()
                 return
             async with self._sessions() as db:
                 vehicle = await self._vehicles.require_vehicle(db)
                 started_at = await self._record(db, vehicle, messages)
                 await db.commit()
+            self._failures = 0
             if started_at is not None:
                 self._vehicles.mark_started(started_at)
                 self._on_start()
+
+    async def _count_failure(self) -> None:
+        """Prévient si les alertes ne passent plus alors que la synchronisation, elle, marche."""
+        self._failures += 1
+        if self._failures != _FAILURES_BEFORE_ALERT:
+            return
+        try:
+            async with self._sessions() as db:
+                vehicle = await self._vehicles.find_vehicle(db)
+                if vehicle is None or vehicle.last_error_code is not None:
+                    self._failures -= 1
+                    return
+                await self._notifier.notify(
+                    db,
+                    vehicle_id=vehicle.id,
+                    type=EventType.SYNC_ERROR,
+                    title="Alertes MG indisponibles",
+                    body="Les messages de MG sont illisibles depuis un moment. Les démarrages et"
+                    " les alertes ne vous parviennent plus. L'état de la voiture reste à jour.",
+                    occurred_at=self._clock(),
+                )
+                await db.commit()
+        except Exception:
+            logger.exception("message_failure_not_reported")
 
     async def _record(
         self, db: AsyncSession, vehicle: Vehicle, messages: list[VehicleMessage]

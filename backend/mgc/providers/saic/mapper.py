@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from saic_ismart_client_ng.api.message import MessageEntity
@@ -216,6 +217,26 @@ def to_status(
         latitude=latitude,
         longitude=longitude,
         position_at=position_at,
+    )
+
+
+def read_entry(raw: Any) -> MessageEntity | None:
+    """Lit un message brut. MG envoie certains champs tantôt en nombre, tantôt en texte."""
+    if not isinstance(raw, dict):
+        return None
+
+    def text(key: str) -> str | None:
+        value = raw.get(key)
+        return str(value) if isinstance(value, str | int) else None
+
+    created = raw.get("createTime")
+    return MessageEntity(
+        messageId=text("messageId"),
+        messageType=text("messageType"),
+        messageTime=text("messageTime"),
+        createTime=created if isinstance(created, int) else None,
+        title=text("title"),
+        vin=text("vin"),
     )
 
 

@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from saic_ismart_client_ng.api.message import MessageEntity
 
 from mgc.core.config import Settings
+from mgc.providers.base import ServiceDown
 from mgc.providers.saic.mapper import to_message
 from mgc.providers.saic.provider import SaicVehicleProvider
 from mgc.providers.saic.session import SaicCredentials, SaicSession
@@ -131,6 +132,41 @@ async def test_start_and_alarm_notify_once(live_settings: Settings, gateway: Fak
 
         assert gateway.live_reads == live_reads, "la voiture n'est jamais réveillée"
         assert gateway.message_writes == 0, "les messages MG ne sont ni lus ni supprimés"
+
+
+async def test_one_unreadable_message_does_not_hide_the_others(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        watcher = services_of(client).messages
+        await watcher.check()
+        gateway.post_message("805", "Vehicle moved")
+        gateway.post_message("323", "Vehicle Start")
+        gateway.messages[0]["messageType"] = 323  # en nombre, comme MG l'a déjà fait
+        gateway.messages[0:0] = [{"messageId": ["?"], "title": 12}, "illisible", None]
+        await watcher.check()
+        types = {i["type"] for i in await notifications(client)}
+        assert types == {"alarm", "vehicle_start"}
+
+
+async def test_silent_mailbox_failure_is_reported_once(
+    live_settings: Settings, gateway: FakeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        provider = services_of(client).vehicles.provider
+
+        async def broken(**_: Any) -> None:
+            raise ServiceDown
+
+        monkeypatch.setattr(provider, "read_messages", broken)
+        for _ in range(40):
+            await services_of(client).messages.check()
+        (item,) = await notifications(client)
+        assert item["title"] == "Alertes MG indisponibles"
 
 
 async def test_preferences_silence_but_keep_history(
