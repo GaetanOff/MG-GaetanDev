@@ -29,10 +29,10 @@ export function CommandTracker() {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--nav-height)+var(--safe-bottom))] z-30 px-3 pb-3 lg:inset-x-auto lg:right-6 lg:bottom-3 lg:w-96 lg:px-0"
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--nav-height)+var(--nav-bottom))] z-30 px-3 pb-3 lg:inset-x-auto lg:right-6 lg:bottom-3 lg:w-96 lg:px-0"
     >
       {sending && !command && (
-        <p className="flex items-baseline justify-between gap-3 rounded-xl bg-raised px-4.5 py-3.5">
+        <p className="flex items-baseline justify-between gap-3 floating rounded-[1.375rem] px-5 py-4">
           <span className="font-medium">{sending}</span>
           <span className="text-sm text-muted">Envoi au serveur…</span>
         </p>
@@ -45,7 +45,7 @@ export function CommandTracker() {
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 16, opacity: 0 }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-auto rounded-xl bg-raised py-3.5 pr-2 pl-4.5 shadow-[0_12px_32px_rgb(0_0_0/0.45)]"
+            className="pointer-events-auto floating rounded-[1.375rem] py-4 pr-2.5 pl-5"
           >
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1">

@@ -28,8 +28,8 @@ export function ConnectionStatus({ connection, lost }: { connection: Connection;
   const { status, captured_at } = connection
   const now = useNow()
   return (
-    <p role="status" className="flex min-w-0 items-center gap-2 text-sm">
-      <span aria-hidden className={clsx('size-2 shrink-0 rounded-full', lost ? 'bg-muted' : DOTS[status])} />
+    <p role="status" className="flex min-w-0 items-center gap-3 pl-1 text-sm narrow:tight narrow:gap-2.5">
+      <span aria-hidden className={clsx('size-2 shrink-0 rounded-full ring-4 ring-white/5', lost ? 'bg-muted' : DOTS[status])} />
       <span className="truncate">
         {lost ? 'Serveur injoignable' : LABELS[status]}
         {captured_at && (lost || status !== 'syncing') && (

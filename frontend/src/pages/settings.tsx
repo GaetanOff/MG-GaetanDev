@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Field, SwitchRow } from '@/components/ui/controls'
 import { Sheet } from '@/components/ui/sheet'
-import { PageTitle, SectionTitle, Skeleton } from '@/components/ui/states'
+import { PageTitle, Panel, SectionTitle, Skeleton } from '@/components/ui/states'
 import { type AlarmSwitches, type Preferences, type User, post } from '@/lib/api'
 import { formatDayMonth, formatMoment } from '@/lib/format'
 import {
@@ -35,11 +35,15 @@ export function SettingsPage({ user }: { user: User }) {
   return (
     <>
       <PageTitle>Réglages</PageTitle>
-      <div className="grid gap-12 lg:grid-cols-2 lg:gap-x-16">
-        {user.mode === 'demo' ? <DemoSection /> : <SaicSection />}
-        <NotificationsSection />
-        <VehicleSection />
-        <AccountSection user={user} />
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <div className="grid min-w-0 gap-4">
+          {user.mode === 'demo' ? <DemoSection /> : <SaicSection />}
+          <VehicleSection />
+        </div>
+        <div className="grid min-w-0 gap-4">
+          <NotificationsSection />
+          <AccountSection user={user} />
+        </div>
       </div>
     </>
   )
@@ -49,10 +53,10 @@ const message = (error: unknown) => (error instanceof Error ? error.message : 'L
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section>
+    <Panel>
       <SectionTitle>{title}</SectionTitle>
       <div className="mt-2">{children}</div>
-    </section>
+    </Panel>
   )
 }
 
@@ -216,14 +220,14 @@ function DemoSection() {
               onClick={() =>
                 change.mutate(value, { onError: (error) => toast.error(message(error)) })
               }
-              className="flex min-h-12 w-full items-center justify-between gap-4 text-left"
+              className="flex min-h-12.5 w-full items-center justify-between gap-4 text-left transition-colors hover:text-text"
             >
               <span className={checked ? undefined : 'text-muted'}>{label}</span>
               <span
                 aria-hidden
                 className={clsx(
-                  'size-4.5 rounded-full border-2 transition-colors',
-                  checked ? 'border-[5.5px] border-accent' : 'border-line',
+                  'size-5 shrink-0 rounded-full border-2 transition-colors',
+                  checked ? 'border-[6px] border-accent' : 'border-muted/45',
                 )}
               />
             </button>

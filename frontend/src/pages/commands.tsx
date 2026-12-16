@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 import { useConfirmedCommand } from '@/components/command-confirm'
 import { Button } from '@/components/ui/button'
 import { SwitchRow } from '@/components/ui/controls'
-import { LoadError, Message, PageTitle, SectionTitle, Skeleton } from '@/components/ui/states'
+import { LoadError, Message, PageTitle, Panel, SectionTitle, Skeleton } from '@/components/ui/states'
 import type { ClimateMode, CommandType, Vehicle } from '@/lib/api'
 import { STATUS_LABELS, commandLabel, statusTone } from '@/lib/commands'
 import { formatMoment } from '@/lib/format'
@@ -42,37 +42,41 @@ function Commands({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boo
   const has = (type: CommandType) => capabilities.has(type)
 
   return (
-    <div className="lg:columns-2 lg:gap-16 [&>section]:mb-11 [&>section]:break-inside-avoid">
-      <Access vehicle={vehicle} disabled={disabled} run={run} />
-      {has('climate_start') && (
-        <Climate
-          vehicle={vehicle}
-          disabled={disabled}
-          run={run}
-          offered={capabilities.get('climate_start')?.modes ?? null}
-        />
-      )}
-      {has('seat_heat') && <HeatedSeats vehicle={vehicle} disabled={disabled} run={run} />}
-      {has('find_car') && (
-        <section>
-          <SectionTitle>Retrouver la voiture</SectionTitle>
-          <div className="mt-4 grid grid-cols-2 gap-2.5">
-            <Button
-              disabled={disabled}
-              onClick={() => run({ type: 'find_car', params: { horn: false } })}
-            >
-              Feux
-            </Button>
-            <Button
-              disabled={disabled}
-              onClick={() => run({ type: 'find_car', params: { horn: true } })}
-            >
-              Feux et klaxon
-            </Button>
-          </div>
-        </section>
-      )}
-      <RecentCommands />
+    <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-4">
+        <Access vehicle={vehicle} disabled={disabled} run={run} />
+        {has('climate_start') && (
+          <Climate
+            vehicle={vehicle}
+            disabled={disabled}
+            run={run}
+            offered={capabilities.get('climate_start')?.modes ?? null}
+          />
+        )}
+      </div>
+      <div className="grid min-w-0 gap-4">
+        {has('seat_heat') && <HeatedSeats vehicle={vehicle} disabled={disabled} run={run} />}
+        {has('find_car') && (
+          <Panel>
+            <SectionTitle>Retrouver la voiture</SectionTitle>
+            <div className="mt-5 grid grid-cols-2 gap-2.5">
+              <Button
+                disabled={disabled}
+                onClick={() => run({ type: 'find_car', params: { horn: false } })}
+              >
+                Feux
+              </Button>
+              <Button
+                disabled={disabled}
+                onClick={() => run({ type: 'find_car', params: { horn: true } })}
+              >
+                Feux et klaxon
+              </Button>
+            </div>
+          </Panel>
+        )}
+        <RecentCommands />
+      </div>
       {sheet}
     </div>
   )
@@ -87,20 +91,35 @@ interface SectionProps {
 function Access({ vehicle, disabled, run }: SectionProps) {
   const { locked } = vehicle.values
   return (
-    <section>
-      <SectionTitle>
-        {locked === undefined
-          ? 'État du verrouillage inconnu'
-          : locked
-            ? 'La voiture est verrouillée'
-            : 'La voiture est déverrouillée'}
-      </SectionTitle>
-      {vehicle.locked_observed_at && (
-        <p className="mt-0.5 text-sm text-muted">
-          Relevé {formatMoment(vehicle.locked_observed_at)}
-        </p>
-      )}
-      <div className="mt-4 grid grid-cols-2 gap-2.5">
+    <Panel>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <SectionTitle>
+            {locked === undefined
+              ? 'État du verrouillage inconnu'
+              : locked
+                ? 'La voiture est verrouillée'
+                : 'La voiture est déverrouillée'}
+          </SectionTitle>
+          {vehicle.locked_observed_at && (
+            <p className="mt-0.5 text-sm text-muted">
+              Relevé {formatMoment(vehicle.locked_observed_at)}
+            </p>
+          )}
+        </div>
+        {locked !== undefined && (
+          <span
+            aria-hidden
+            className={clsx(
+              'grid size-11 shrink-0 place-items-center rounded-full',
+              locked ? 'bg-ok/12 text-ok' : 'bg-warn/12 text-warn',
+            )}
+          >
+            {locked ? <Lock className="size-5" /> : <LockOpen className="size-5" />}
+          </span>
+        )}
+      </div>
+      <div className="mt-5 grid grid-cols-2 gap-2.5">
         <AccessButton
           icon={Lock}
           label="Verrouiller"
@@ -116,7 +135,7 @@ function Access({ vehicle, disabled, run }: SectionProps) {
           onClick={() => run({ type: 'unlock' })}
         />
       </div>
-    </section>
+    </Panel>
   )
 }
 
@@ -135,8 +154,8 @@ function AccessButton({ icon: Icon, label, emphasis, disabled, onClick }: Access
       disabled={disabled}
       onClick={onClick}
       className={clsx(
-        'flex min-h-26 flex-col items-start justify-between rounded-xl p-4.5 text-left font-medium transition-colors active:scale-[0.985] disabled:opacity-50 disabled:active:scale-100',
-        emphasis ? 'bg-accent text-bg hover:bg-text' : 'bg-surface text-text hover:bg-raised',
+        'flex min-h-28 flex-col items-start justify-between p-4.5 text-left font-medium disabled:opacity-50 narrow:tight narrow:p-3.5',
+        emphasis ? 'metal' : 'tile',
       )}
     >
       <Icon className="size-6" aria-hidden />
@@ -145,11 +164,18 @@ function AccessButton({ icon: Icon, label, emphasis, disabled, onClick }: Access
   )
 }
 
-const MODES: { mode: ClimateMode; label: string; icon: ComponentType<{ className?: string }> }[] = [
-  { mode: 'heat', label: 'Chaud', icon: Flame },
-  { mode: 'cool', label: 'Froid', icon: Snowflake },
-  { mode: 'fan', label: 'Ventilation', icon: Fan },
-  { mode: 'defrost', label: 'Dégivrage', icon: Defrost },
+interface Mode {
+  mode: ClimateMode
+  label: string
+  icon: ComponentType<{ className?: string }>
+  tint: string
+}
+
+const MODES: Mode[] = [
+  { mode: 'heat', label: 'Chaud', icon: Flame, tint: 'text-heat' },
+  { mode: 'cool', label: 'Froid', icon: Snowflake, tint: 'text-cool' },
+  { mode: 'fan', label: 'Ventilation', icon: Fan, tint: 'text-accent' },
+  { mode: 'defrost', label: 'Dégivrage', icon: Defrost, tint: 'text-accent' },
 ]
 
 function Defrost({ className }: { className?: string }) {
@@ -178,23 +204,23 @@ function Climate({ vehicle, disabled, run, offered }: ClimateProps) {
   const { climate, interior_temp_c } = vehicle.values
   const active = climate !== undefined && climate !== 'off'
   return (
-    <section>
+    <Panel>
       <SectionTitle>{active ? 'La climatisation est active' : 'Climatisation'}</SectionTitle>
       <p className="mt-0.5 text-sm text-muted">
         {interior_temp_c === undefined
           ? 'Température intérieure inconnue'
           : `${interior_temp_c} °C dans l'habitacle`}
       </p>
-      <div className="mt-4 grid auto-cols-fr grid-flow-col gap-px overflow-hidden rounded-xl">
-        {modes.map(({ mode, label, icon: Icon }) => (
+      <div className="mt-5 grid auto-cols-fr grid-flow-col gap-2.5 narrow:gap-1.5">
+        {modes.map(({ mode, label, icon: Icon, tint }) => (
           <button
             key={mode}
             type="button"
             disabled={disabled}
             onClick={() => run({ type: 'climate_start', params: { mode } })}
-            className="flex min-h-20 flex-col items-center justify-center gap-2 bg-surface text-sm transition-colors hover:bg-raised disabled:text-muted narrow:text-[0.75rem]"
+            className="tile flex min-h-22 min-w-0 flex-col items-center justify-center gap-2.5 text-[0.8125rem] font-medium disabled:text-muted narrow:tight narrow:text-xs"
           >
-            <Icon className="size-5.5" aria-hidden />
+            <Icon className={clsx('size-6', disabled ? 'text-muted' : tint)} aria-hidden />
             {label}
           </button>
         ))}
@@ -207,7 +233,7 @@ function Climate({ vehicle, disabled, run, offered }: ClimateProps) {
         <Square className="size-3.5 fill-current" aria-hidden />
         Arrêter
       </Button>
-    </section>
+    </Panel>
   )
 }
 
@@ -216,9 +242,9 @@ function HeatedSeats({ vehicle, disabled, run }: SectionProps) {
   const left = seat_heat_left ?? false
   const right = seat_heat_right ?? false
   return (
-    <section>
+    <Panel>
       <SectionTitle>Confort</SectionTitle>
-      <div className="mt-1 divide-y divide-line">
+      <div className="mt-1 -mb-4 divide-y divide-line">
         <SwitchRow
           label="Siège conducteur chauffant"
           checked={left}
@@ -232,7 +258,7 @@ function HeatedSeats({ vehicle, disabled, run }: SectionProps) {
           onChange={(on) => run({ type: 'seat_heat', params: { left, right: on } })}
         />
       </div>
-    </section>
+    </Panel>
   )
 }
 
@@ -243,14 +269,14 @@ function RecentCommands() {
   const commands = data?.pages[0]?.slice(0, 4) ?? []
   if (commands.length === 0) return null
   return (
-    <section>
+    <Panel>
       <div className="flex items-baseline justify-between">
         <SectionTitle>Dernières commandes</SectionTitle>
-        <Link to="/historique" className="-my-2.5 py-2.5 pl-4 text-sm text-muted underline-offset-4 hover:underline">
+        <Link to="/historique" className="-my-2.5 shrink-0 py-2.5 pl-4 text-sm text-muted underline-offset-4 hover:underline">
           Tout voir
         </Link>
       </div>
-      <ul className="mt-2 divide-y divide-line">
+      <ul className="mt-2 -mb-3 divide-y divide-line">
         {commands.map(
           ({ command }) =>
             command && (
@@ -268,6 +294,6 @@ function RecentCommands() {
             ),
         )}
       </ul>
-    </section>
+    </Panel>
   )
 }

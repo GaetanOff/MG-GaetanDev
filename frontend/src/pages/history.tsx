@@ -67,7 +67,7 @@ export function HistoryPage() {
       ) : !data ? (
         <div className="grid gap-4">
           {[0, 1, 2, 3, 4].map((row) => (
-            <Skeleton key={row} className="h-14" />
+            <Skeleton key={row} className="h-20 rounded-3xl" />
           ))}
         </div>
       ) : entries.length === 0 ? (
@@ -75,13 +75,15 @@ export function HistoryPage() {
           Vos trajets, commandes et alertes s'ajouteront ici au fil des synchronisations.
         </Message>
       ) : (
-        <div className="max-w-2xl">
+        <div>
           {groupByDay(entries).map(([day, items]) => (
-            <section key={day} className="mb-8">
-              <h2 className="border-b border-line pb-2 text-sm font-medium text-muted">{day}</h2>
-              <ul className="divide-y divide-line">
+            <section key={day} className="mb-7 lg:mb-4 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
+              <h2 className="pb-3 pl-1 font-medium lg:sticky lg:top-20 lg:self-start lg:pt-6 lg:pb-6">
+                {day}
+              </h2>
+              <ul className="panel divide-y divide-line px-5 py-1.5 lg:px-7">
                 {items.map((entry) => (
-                  <li key={entry.id} className="grid grid-cols-[1.5rem_1fr] gap-x-3.5 py-3.5">
+                  <li key={entry.id} className="grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-x-4 py-3.5">
                     <Entry entry={entry} />
                   </li>
                 ))}
@@ -90,7 +92,7 @@ export function HistoryPage() {
           ))}
           {hasNextPage && (
             <Button
-              className="w-full sm:w-auto"
+              className="w-full lg:ml-52 lg:w-auto"
               pending={isFetchingNextPage}
               onClick={() => fetchNextPage()}
             >
@@ -147,5 +149,9 @@ function Entry({ entry }: { entry: JournalEntry }) {
 }
 
 function EntryIcon({ icon: Icon }: { icon: LucideIcon }) {
-  return <Icon className="mt-0.5 size-5 text-muted" aria-hidden />
+  return (
+    <span aria-hidden className="grid size-10 place-items-center rounded-full bg-raised text-accent">
+      <Icon className="size-4.5" />
+    </span>
+  )
 }

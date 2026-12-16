@@ -27,12 +27,12 @@ export function LoginPage() {
   })
 
   return (
-    <main className="page-x grid min-h-dvh items-center pt-[calc(var(--safe-top)+2rem)] pb-[calc(var(--safe-bottom)+2rem)] lg:grid-cols-[1.5fr_1fr] lg:gap-16 lg:px-16">
+    <main className="page-x grid min-h-dvh items-center pt-[calc(var(--safe-top)+2rem)] pb-[calc(var(--safe-bottom)+2rem)] lg:grid-cols-[minmax(0,1fr)_27rem] lg:gap-12 lg:px-12">
       <VehicleStage className="-mx-5 lg:mx-0" />
-      <div className="mx-auto w-full max-w-sm">
-        <h1 className="text-[2rem] leading-tight font-medium tracking-tight">MG Companion</h1>
+      <div className="mx-auto w-full max-w-sm lg:panel lg:max-w-none lg:p-10">
+        <h1 className="display text-[2.25rem] leading-tight font-medium">MG Companion</h1>
         <p className="mt-1 text-muted">Your MG, Your Control.</p>
-        <div className="mt-8 min-h-64">
+        <div className="mt-8 min-h-64 lg:min-h-36">
           {error ? (
             <LoadError error={error} onRetry={() => refetch()} />
           ) : !data ? null : data.mode === 'demo' ? (
@@ -148,7 +148,7 @@ function FirstRun() {
     <>
       <p>Aucun compte n'existe encore sur ce serveur.</p>
       <p className="mt-2 text-muted">Créez le vôtre depuis le serveur, puis rechargez cette page :</p>
-      <code className="mt-4 block overflow-x-auto rounded-lg bg-surface px-4 py-3 font-mono text-sm">
+      <code className="mt-4 block overflow-x-auto rounded-2xl bg-surface px-4 py-3 font-mono text-sm">
         docker compose exec app mgc create-user vous@exemple.fr
       </code>
     </>

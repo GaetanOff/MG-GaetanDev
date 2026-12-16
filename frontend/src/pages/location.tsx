@@ -42,50 +42,52 @@ export function LocationPage() {
   return (
     <>
       <PageTitle>Localisation</PageTitle>
-      <div className="-mx-5 h-[min(58dvh,34rem)] overflow-hidden lg:mx-0 lg:rounded-xl">
-        {ready ? (
-          <Suspense fallback={<Skeleton className="size-full" />}>
-            <LocationMap
-              latitude={latitude}
-              longitude={longitude}
-              styleUrl={config.map_style_url}
-            />
-          </Suspense>
-        ) : (
-          <Skeleton className="size-full" />
+      <div className="relative">
+        <div className="h-[min(52dvh,34rem)] overflow-hidden rounded-3xl shadow-[0_0_0_1px_var(--color-line)] lg:h-[max(26rem,calc(100dvh-15rem))]">
+          {ready ? (
+            <Suspense fallback={<Skeleton className="size-full" />}>
+              <LocationMap
+                latitude={latitude}
+                longitude={longitude}
+                styleUrl={config.map_style_url}
+              />
+            </Suspense>
+          ) : (
+            <Skeleton className="size-full" />
+          )}
+        </div>
+        {ready && (
+          <div className="panel mt-4 p-5 lg:absolute lg:bottom-5 lg:left-5 lg:mt-0 lg:w-92 lg:p-6">
+            <div>
+              <h2 className="display text-lg font-medium">Dernière position connue</h2>
+              <p className="mt-1 text-sm text-muted">
+                {position_at
+                  ? `Relevée ${formatMoment(position_at)} (${formatAgo(position_at, now)})`
+                  : 'Date du relevé inconnue'}
+              </p>
+            </div>
+            <div className="mt-5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
+              <ButtonLink
+                variant="primary"
+                href={`https://maps.apple.com/?daddr=${latitude},${longitude}&dirflg=w`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Navigation className="size-4.5" aria-hidden />
+                Y aller à pied
+              </ButtonLink>
+              {canFlash && (
+                <Button
+                  disabled={busy}
+                  onClick={() => run({ type: 'find_car', params: { horn: false } })}
+                >
+                  Faire clignoter les feux
+                </Button>
+              )}
+            </div>
+          </div>
         )}
       </div>
-      {ready && (
-        <div className="mt-6 lg:flex lg:items-start lg:justify-between lg:gap-10">
-          <div>
-            <h2 className="text-lg font-medium">Dernière position connue</h2>
-            <p className="mt-0.5 text-muted">
-              {position_at
-                ? `Relevée ${formatMoment(position_at)} (${formatAgo(position_at, now)})`
-                : 'Date du relevé inconnue'}
-            </p>
-          </div>
-          <div className="mt-5 grid shrink-0 gap-2.5 sm:grid-cols-2 lg:mt-0">
-            <ButtonLink
-              variant="primary"
-              href={`https://maps.apple.com/?daddr=${latitude},${longitude}&dirflg=w`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <Navigation className="size-4.5" aria-hidden />
-              Y aller à pied
-            </ButtonLink>
-            {canFlash && (
-              <Button
-                disabled={busy}
-                onClick={() => run({ type: 'find_car', params: { horn: false } })}
-              >
-                Faire clignoter les feux
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
       {sheet}
     </>
   )

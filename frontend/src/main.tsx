@@ -1,4 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
+import { MotionConfig } from 'motion/react'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Toaster } from 'sonner'
@@ -15,7 +16,9 @@ if (!root) throw new Error('#root introuvable')
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      <MotionConfig reducedMotion="user">
+        <App />
+      </MotionConfig>
       <Toaster
         theme="dark"
         position="top-center"
@@ -30,9 +33,11 @@ createRoot(root).render(
           style: {
             background: 'var(--color-raised)',
             border: 'none',
+            borderRadius: '1rem',
+            boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 0.07), 0 16px 40px rgb(0 0 0 / 0.5)',
             color: 'var(--color-text)',
             fontFamily: 'var(--font-sans)',
-            fontSize: '0.9375rem',
+            fontSize: 'var(--text-sm)',
           },
         }}
       />

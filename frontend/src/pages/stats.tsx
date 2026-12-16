@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { type ChartPoint, Columns, Trend } from '@/components/charts'
 import { TripSummary } from '@/components/trip-row'
 import { Segmented } from '@/components/ui/controls'
-import { LoadError, Message, PageTitle, SectionTitle, Skeleton } from '@/components/ui/states'
+import { LoadError, Message, PageTitle, Panel, SectionTitle, Skeleton } from '@/components/ui/states'
 import type { Stats, StatsRange } from '@/lib/api'
 import {
   formatDay,
@@ -48,10 +48,10 @@ export function StatsPage() {
       {error && !data ? (
         <LoadError error={error} onRetry={() => refetch()} />
       ) : !data ? (
-        <div className="grid gap-8">
-          <Skeleton className="h-20" />
-          <Skeleton className="h-52" />
-          <Skeleton className="h-52" />
+        <div className="grid gap-4">
+          <Skeleton className="h-32 rounded-3xl" />
+          <Skeleton className="h-72 rounded-3xl" />
+          <Skeleton className="h-72 rounded-3xl" />
         </div>
       ) : data.trip_count === 0 ? (
         <NoTrips stats={data} />
@@ -95,7 +95,7 @@ function Report({ stats }: { stats: Stats }) {
 
   return (
     <>
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-7 lg:grid-cols-4">
+      <dl className="panel grid grid-cols-2 gap-px overflow-hidden lg:grid-cols-4">
         <Figure label="Distance" value={formatInt(stats.distance_km)} unit="km" />
         <Figure
           label="Consommation estimée"
@@ -112,10 +112,10 @@ function Report({ stats }: { stats: Stats }) {
         />
       </dl>
 
-      <div className="mt-11 grid gap-11 lg:grid-cols-2 lg:gap-x-14">
-        <section>
+      <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
+        <Panel>
           <SectionTitle>{DISTANCE_TITLES[stats.distance_unit]}</SectionTitle>
-          <div className="mt-4">
+          <div className="mt-6">
             <Columns
               points={distance}
               unit="km"
@@ -123,12 +123,12 @@ function Report({ stats }: { stats: Stats }) {
               caption={DISTANCE_TITLES[stats.distance_unit]}
             />
           </div>
-        </section>
-        <section>
+        </Panel>
+        <Panel>
           <SectionTitle>
             Consommation par {stats.consumption_unit === 'month' ? 'mois' : 'semaine'}
           </SectionTitle>
-          <div className="mt-4">
+          <div className="mt-6">
             <Trend
               points={trend}
               unit="L/100 km"
@@ -138,10 +138,10 @@ function Report({ stats }: { stats: Stats }) {
               dots
             />
           </div>
-        </section>
-        <section>
+        </Panel>
+        <Panel className="lg:col-span-2">
           <SectionTitle>Kilométrage</SectionTitle>
-          <div className="mt-4">
+          <div className="mt-6">
             <Trend
               points={odometer}
               unit="km"
@@ -149,7 +149,7 @@ function Report({ stats }: { stats: Stats }) {
               caption="Kilométrage relevé"
             />
           </div>
-        </section>
+        </Panel>
         <RecentTrips />
       </div>
     </>
@@ -165,14 +165,14 @@ interface FigureProps {
 
 function Figure({ label, value, unit, note }: FigureProps) {
   return (
-    <div>
+    <div className="min-w-0 px-5 py-5 shadow-[0_0_0_1px_var(--color-line)] narrow:px-4 lg:px-7 lg:py-6">
       <dt className="text-sm text-muted">{label}</dt>
-      <dd className="mt-1">
-        <span className="reading text-[2.25rem] leading-none font-light tracking-tight">
+      <dd className="mt-3">
+        <span className="display text-[2.25rem] leading-none font-light lg:text-[2.75rem]">
           {value}
         </span>
-        {unit && <span className="reading ml-1.5 text-sm text-muted">{unit}</span>}
-        {note && <span className="reading mt-1 block text-sm text-muted">{note}</span>}
+        {unit && <span className="ml-1.5 text-sm whitespace-nowrap text-muted">{unit}</span>}
+        {note && <span className="mt-2 block text-sm text-muted">{note}</span>}
       </dd>
     </div>
   )
@@ -182,16 +182,16 @@ function RecentTrips() {
   const { data } = useRecentTrips(6)
   if (!data || data.length === 0) return null
   return (
-    <section>
+    <Panel className="lg:col-span-2">
       <SectionTitle>Derniers trajets</SectionTitle>
-      <ul className="mt-2 divide-y divide-line">
+      <ul className="mt-2 -mb-3.5 lg:grid lg:grid-cols-2 lg:gap-x-14">
         {data.map((trip) => (
-          <li key={trip.id} className="py-3.5">
-            <p className="mb-1 text-sm">{formatDay(trip.ended_at)}</p>
+          <li key={trip.id} className="border-t border-line py-3.5 first:border-0 lg:nth-2:border-0">
+            <p className="mb-1 text-sm font-medium">{formatDay(trip.ended_at)}</p>
             <TripSummary trip={trip} />
           </li>
         ))}
       </ul>
-    </section>
+    </Panel>
   )
 }

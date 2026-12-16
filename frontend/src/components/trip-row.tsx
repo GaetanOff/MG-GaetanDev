@@ -6,8 +6,8 @@ export function TripSummary({ trip }: { trip: Trip }) {
   return (
     <div className="flex items-baseline justify-between gap-4">
       <div>
-        <p className="reading text-lg">
-          {formatKm(trip.distance_km)} <span className="text-base text-muted">km</span>
+        <p className="display text-lg">
+          {formatKm(trip.distance_km)} <span className="text-sm text-muted">km</span>
         </p>
         <p className="text-sm text-muted">
           {trip.in_progress
@@ -18,7 +18,7 @@ export function TripSummary({ trip }: { trip: Trip }) {
       <p className="text-right text-sm text-muted">
         {trip.consumption ? (
           <>
-            <span className="reading text-base text-text">
+            <span className="text-base text-text">
               {formatTenth(trip.consumption.value)}
             </span>{' '}
             L/100 km

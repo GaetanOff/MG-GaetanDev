@@ -12,7 +12,7 @@ interface MessageProps {
 export function Message({ title, children, action }: MessageProps) {
   return (
     <div className="max-w-md py-10">
-      <h2 className="text-lg font-medium">{title}</h2>
+      <h2 className="display text-xl font-medium">{title}</h2>
       {children && <p className="mt-1.5 text-muted">{children}</p>}
       {action && <div className="mt-5">{action}</div>}
     </div>
@@ -45,13 +45,18 @@ export function Skeleton({ className }: { className?: string }) {
 
 export function PageTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4 pt-3 pb-7 lg:pt-10">
-      <h1 className="text-[2rem] leading-tight font-medium tracking-tight">{children}</h1>
+    <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-5 pt-4 pb-6 lg:pt-10 lg:pb-8">
+      <h1 className="display text-[2rem] leading-tight font-medium lg:text-[2.5rem]">{children}</h1>
       {aside}
     </div>
   )
 }
 
 export function SectionTitle({ children }: { children: ReactNode }) {
-  return <h2 className="text-lg font-medium">{children}</h2>
+  return <h2 className="text-[1.0625rem] leading-snug font-medium">{children}</h2>
+}
+
+/** Bloc posé sur le fond : un sujet par panneau. */
+export function Panel({ className, children }: { className?: string; children: ReactNode }) {
+  return <section className={`panel min-w-0 p-5 lg:p-7 ${className ?? ''}`}>{children}</section>
 }

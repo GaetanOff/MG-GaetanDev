@@ -1,8 +1,8 @@
 import clsx from 'clsx'
-import { motion } from 'motion/react'
 import { formatInt } from '@/lib/format'
 
 const LOW_FUEL_PCT = 12
+const TICKS = 40
 
 interface RangeLineProps {
   rangeKm: number | undefined
@@ -10,27 +10,27 @@ interface RangeLineProps {
   tankL: number
 }
 
-/** La ligne de sol sous la voiture est la jauge : graduée en quarts, remplie au niveau réel. */
+/** La jauge est graduée comme un instrument : un trait tous les 2,5 %, plus haut à chaque quart. */
 export function RangeLine({ rangeKm, fuelPct, tankL }: RangeLineProps) {
   const low = fuelPct !== undefined && fuelPct <= LOW_FUEL_PCT
+  const reached = fuelPct === undefined ? -1 : Math.round((fuelPct / 100) * TICKS)
   return (
     <section aria-label="Autonomie et carburant">
-      <div className="flex items-end justify-between">
+      <div className="flex items-end justify-between gap-4">
         <p>
-          <span className="reading text-[4.25rem] leading-[0.82] font-light tracking-tight lg:text-[5.5rem]">
+          <span className="display text-[4.5rem] leading-[0.8] font-light lg:text-[5rem]">
             {rangeKm === undefined ? '–' : formatInt(rangeKm)}
           </span>
-          <span className="reading ml-2 text-lg text-muted">
-            km<span className="narrow:sr-only"> d'autonomie</span>
-          </span>
+          <span className="ml-2 text-lg text-muted">km</span>
+          <span className="mt-4 block text-sm text-muted">d'autonomie</span>
         </p>
         <p className="text-right">
-          <span className={clsx('reading text-2xl', low && 'text-warn')}>
+          <span className={clsx('display text-[1.75rem] leading-none', low && 'text-warn')}>
             {fuelPct === undefined ? '–' : fuelPct}
-            <span className="ml-0.5 text-base text-muted">%</span>
+            <span className="ml-1 text-base text-muted">%</span>
           </span>
           {fuelPct !== undefined && (
-            <span className="reading block text-sm text-muted">
+            <span className="mt-4 block text-sm text-muted">
               environ {formatInt((fuelPct * tankL) / 100)} L
             </span>
           )}
@@ -43,27 +43,22 @@ export function RangeLine({ rangeKm, fuelPct, tankL }: RangeLineProps) {
         aria-valuemax={100}
         aria-valuenow={fuelPct}
         aria-valuetext={fuelPct === undefined ? 'inconnu' : `${fuelPct} %`}
-        className="mt-5"
+        className="mt-6 flex h-7 items-end justify-between"
       >
-        <div className="relative h-[3px] rounded-full bg-line">
-          <motion.div
-            className={clsx('h-full origin-left rounded-full', low ? 'bg-warn' : 'bg-accent')}
-            style={{ width: `${fuelPct ?? 0}%` }}
-            initial={{ scaleX: 0 }}
-            animate={{ scaleX: 1 }}
-            transition={{ duration: 0.9, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
+        {Array.from({ length: TICKS + 1 }, (_, tick) => (
+          <span
+            key={tick}
+            style={{ animationDelay: `${200 + tick * 16}ms` }}
+            className={clsx(
+              'w-[3px] origin-bottom rounded-full',
+              tick % (TICKS / 4) === 0 ? 'h-full' : 'h-4.5',
+              tick > reached ? 'bg-line' : low ? 'lit bg-warn' : 'lit bg-accent',
+              tick === reached && !low && 'shadow-[0_0_12px_1px_rgb(221_226_230/0.7)]',
+            )}
           />
-        </div>
-        <div aria-hidden className="mt-1.5 flex justify-between">
-          {[0, 1, 2, 3, 4].map((tick) => (
-            <span
-              key={tick}
-              className={clsx('w-px bg-line', tick % 2 === 0 ? 'h-2.5' : 'h-1.5')}
-            />
-          ))}
-        </div>
+        ))}
       </div>
-      <div aria-hidden className="reading mt-1 flex justify-between text-xs text-muted">
+      <div aria-hidden className="mt-2.5 flex justify-between text-xs text-muted">
         <span>Vide</span>
         <span>Plein</span>
       </div>

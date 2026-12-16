@@ -23,7 +23,7 @@ function createMarker(): HTMLElement {
   element.setAttribute('role', 'img')
   element.setAttribute('aria-label', 'Dernière position connue de la voiture')
   element.className =
-    'size-5 rounded-full border-[3px] border-bg bg-accent shadow-[0_0_0_7px_rgb(213_217_221/0.2)]'
+    'size-6 rounded-full border-4 border-bg bg-text shadow-[0_0_0_10px_rgb(221_226_230/0.18),0_0_40px_12px_rgb(221_226_230/0.25)]'
   return element
 }
 

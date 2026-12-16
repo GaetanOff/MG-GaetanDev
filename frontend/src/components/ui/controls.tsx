@@ -25,9 +25,9 @@ export function SwitchRow({ label, hint, checked, disabled, onChange }: SwitchRo
         checked={checked}
         disabled={disabled}
         onCheckedChange={onChange}
-        className="relative h-7.5 w-12.5 shrink-0 rounded-full bg-line transition-colors after:absolute after:-inset-2.5 data-[state=checked]:bg-accent disabled:opacity-50"
+        className="relative h-7.5 w-12.5 shrink-0 rounded-full bg-line shadow-[inset_0_1px_3px_rgb(0_0_0/0.5)] transition-colors duration-200 after:absolute after:-inset-2.5 data-[state=checked]:bg-accent disabled:opacity-50"
       >
-        <SwitchPrimitive.Thumb className="block size-6 translate-x-0.75 rounded-full bg-muted transition-transform duration-200 ease-out-soft data-[state=checked]:translate-x-5.75 data-[state=checked]:bg-bg" />
+        <SwitchPrimitive.Thumb className="block size-6 translate-x-0.75 rounded-full bg-muted shadow-[0_2px_5px_rgb(0_0_0/0.4)] transition-transform duration-200 ease-out-soft data-[state=checked]:translate-x-5.75 data-[state=checked]:bg-bg" />
       </SwitchPrimitive.Root>
     </div>
   )
@@ -50,7 +50,7 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="flex w-full gap-1 rounded-lg bg-surface p-1 sm:w-fit"
+      className="flex w-full gap-1 rounded-2xl bg-surface p-1 shadow-[inset_0_1px_3px_rgb(0_0_0/0.5)] sm:w-fit"
     >
       {options.map((option) => (
         <button
@@ -60,8 +60,8 @@ export function Segmented<T extends string>({
           aria-checked={option.value === value}
           onClick={() => onChange(option.value)}
           className={clsx(
-            'min-h-10 flex-1 rounded-md px-3 text-sm whitespace-nowrap transition-colors narrow:px-1 narrow:text-xs sm:px-4',
-            option.value === value ? 'bg-raised text-text' : 'text-muted hover:text-text',
+            'min-h-10 flex-1 rounded-xl px-2.5 text-sm whitespace-nowrap narrow:tight narrow:px-1 narrow:text-xs sm:px-4.5',
+            option.value === value ? 'tile rounded-xl font-medium text-text' : 'text-muted transition-colors hover:text-text',
           )}
         >
           {option.label}
@@ -80,13 +80,13 @@ export function Field({ label, hint, className, ...props }: FieldProps) {
   const id = useId()
   return (
     <div className={className}>
-      <label htmlFor={id} className="mb-1.5 block text-sm text-muted">
+      <label htmlFor={id} className="mb-2 block text-sm text-muted">
         {label}
       </label>
       <input
         id={id}
         aria-describedby={hint ? `${id}-hint` : undefined}
-        className="h-12 w-full rounded-lg border border-line bg-surface px-4 text-text transition-colors focus:border-accent focus:outline-none"
+        className="h-13 w-full rounded-2xl border border-line bg-bg px-4.5 text-text transition-colors focus:border-accent focus:outline-none"
         {...props}
       />
       {hint && (

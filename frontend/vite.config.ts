@@ -31,8 +31,8 @@ export default defineConfig({
         scope: '/',
         display: 'standalone',
         orientation: 'any',
-        background_color: '#101214',
-        theme_color: '#101214',
+        background_color: '#0b0d0f',
+        theme_color: '#0b0d0f',
         categories: ['utilities'],
         icons: [
           { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },

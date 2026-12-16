@@ -24,7 +24,7 @@ const INDICATORS = [
 
 export function VehicleStage({ flash = 0, dimmed, climateActive, className }: VehicleStageProps) {
   return (
-    <div className={`studio ${className ?? ''}`}>
+    <div className={`studio ${dimmed ? '[--sol:0.35]' : ''} ${className ?? ''}`}>
       <div className="relative mx-auto aspect-[1620/840] short:max-w-96">
         <motion.img
           src={large}
