@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +13,7 @@ from mgc.auth.deps import require_user
 from mgc.commands.models import Command
 from mgc.commands.routes import CommandOut
 from mgc.core.db import Db, utcnow
+from mgc.history.cursor import Cursor
 from mgc.history.models import Trip
 from mgc.history.stats import (
     Consumption,
@@ -78,12 +80,20 @@ class StatsOut(BaseModel):
 
 
 async def _trips_before(
-    db: AsyncSession, vehicle_id: int, before: datetime | None, limit: int
+    db: AsyncSession, vehicle_id: int, before: Cursor | None, limit: int
 ) -> list[Trip]:
     query = select(Trip).where(Trip.vehicle_id == vehicle_id)
     if before is not None:
-        query = query.where(Trip.ended_at < before)
-    return list(await db.scalars(query.order_by(Trip.ended_at.desc()).limit(limit)))
+        query = query.where(before.older("trip", Trip.ended_at, Trip.id, int))
+    return list(await db.scalars(query.order_by(Trip.ended_at.desc(), Trip.id.desc()).limit(limit)))
+
+
+def _cursor(before: Annotated[str | None, Query(max_length=120)] = None) -> Cursor | None:
+    """Le `cursor` de la dernière entrée déjà lue."""
+    return Cursor.parse(before) if before else None
+
+
+Before = Annotated[Cursor | None, Depends(_cursor)]
 
 
 @router.get("/stats")
@@ -148,7 +158,7 @@ def _daily_odometer(
 
 @router.get("/trips")
 async def list_trips(
-    services: AppServices, db: Db, before: datetime | None = None, limit: Limit = 20
+    services: AppServices, db: Db, before: Before, limit: Limit = 20
 ) -> list[TripOut]:
     vehicle = await services.vehicles.require_vehicle(db)
     trips = await _trips_before(db, vehicle.id, before, limit)
@@ -169,6 +179,15 @@ class JournalEntry(BaseModel):
     command: CommandOut | None = None
     event: EventOut | None = None
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def cursor(self) -> str:
+        return str(Cursor(self.at, self.kind, self.key))
+
+    @property
+    def key(self) -> str:
+        return self.id.split("-", 1)[1]
+
 
 JournalKind = Literal["trip", "command", "event"]
 
@@ -177,7 +196,7 @@ JournalKind = Literal["trip", "command", "event"]
 async def read_history(
     services: AppServices,
     db: Db,
-    before: datetime | None = None,
+    before: Before,
     kind: JournalKind | None = None,
     limit: Limit = 40,
 ) -> list[JournalEntry]:
@@ -195,7 +214,9 @@ async def read_history(
     if kind in (None, "command"):
         commands = select(Command).where(Command.vehicle_id == vehicle.id)
         if before is not None:
-            commands = commands.where(Command.created_at < before)
+            commands = commands.where(
+                before.older("command", Command.created_at, Command.id, uuid.UUID)
+            )
         entries += [
             JournalEntry(
                 id=f"command-{c.id}",
@@ -203,7 +224,9 @@ async def read_history(
                 at=c.created_at,
                 command=CommandOut.model_validate(c),
             )
-            for c in await db.scalars(commands.order_by(Command.created_at.desc()).limit(limit))
+            for c in await db.scalars(
+                commands.order_by(Command.created_at.desc(), Command.id.desc()).limit(limit)
+            )
         ]
     if kind in (None, "event"):
         # L'échec d'une commande figure déjà sur la commande elle-même.
@@ -219,7 +242,7 @@ async def read_history(
             )
             events = events.where(or_(Event.type != EventType.VEHICLE_START, ~recorded_trip))
         if before is not None:
-            events = events.where(Event.occurred_at < before)
+            events = events.where(before.older("event", Event.occurred_at, Event.id, int))
         entries += [
             JournalEntry(
                 id=f"event-{e.id}",
@@ -231,5 +254,6 @@ async def read_history(
                 events.order_by(Event.occurred_at.desc(), Event.id.desc()).limit(limit)
             )
         ]
+    # Tri stable : à date égale, l'ordre des types puis des identifiants est conservé.
     entries.sort(key=lambda entry: entry.at, reverse=True)
     return entries[:limit]

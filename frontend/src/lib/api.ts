@@ -163,6 +163,8 @@ export interface JournalEntry {
   id: string
   kind: JournalKind
   at: string
+  /** À renvoyer pour lire la suite. */
+  cursor: string
   trip: Trip | null
   command: Command | null
   event: { type: string; title: string; body: string } | null

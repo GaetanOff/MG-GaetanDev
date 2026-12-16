@@ -14,6 +14,8 @@ from mgc.cli import _create_user
 from mgc.commands.models import Command
 from mgc.core import config
 from mgc.core.config import Settings
+from mgc.history.models import Trip
+from mgc.notifications.models import Event
 from mgc.services import Services
 from tests.conftest import WRITE_HEADERS, running_app
 from tests.fake_gateway import PASSWORD, USERNAME, VIN, FakeGateway
@@ -125,7 +127,7 @@ async def test_demo_journey(demo_settings: Settings) -> None:
         )
 
         page = (await client.get("/api/history?limit=10")).json()
-        older = (await client.get("/api/history", params={"before": page[-1]["at"]})).json()
+        older = (await client.get("/api/history", params={"before": page[-1]["cursor"]})).json()
         assert older
         assert not {e["id"] for e in page} & {e["id"] for e in older}
 
@@ -140,6 +142,37 @@ async def test_demo_journey(demo_settings: Settings) -> None:
 
         assert (await send(client, "POST", "/api/auth/logout")).status_code == 204
         assert (await client.get("/api/vehicle")).status_code == 401
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 7])
+async def test_journal_pages_lose_nothing(demo_settings: Settings, size: int) -> None:
+    """Un plein porte la date exacte du trajet où il est détecté."""
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        async with services_of(client).sessions() as db:
+            trips = list(await db.scalars(select(Trip).order_by(Trip.ended_at.desc()).limit(6)))
+            for trip in trips:
+                db.add_all(
+                    Event(
+                        vehicle_id=trip.vehicle_id,
+                        type="refuel",
+                        title="Plein",
+                        occurred_at=trip.ended_at,
+                    )
+                    for _ in range(2)
+                )
+            await db.commit()
+        whole = [e["id"] for e in (await client.get("/api/history?limit=40")).json()]
+        seen: list[str] = []
+        params: dict[str, Any] = {"limit": size}
+        while len(seen) < 40:
+            entries = (await client.get("/api/history", params=params)).json()
+            seen += [e["id"] for e in entries]
+            params["before"] = entries[-1]["cursor"]
+        assert seen[:40] == whole
+        for wrong in ("x", "2026-01-01~trip~1", "2026-01-01T00:00:00+00:00~command~1"):
+            response = await client.get("/api/history", params={"before": wrong})
+            assert response.status_code == 422
 
 
 async def test_demo_has_no_saic_routes(demo_settings: Settings) -> None:

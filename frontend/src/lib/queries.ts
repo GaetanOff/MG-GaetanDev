@@ -167,7 +167,7 @@ export const useJournal = (kind: JournalKind | null) =>
       return get<JournalEntry[]>(`/history?${params}`)
     },
     initialPageParam: null as string | null,
-    getNextPageParam: (page) => (page.length < JOURNAL_PAGE ? undefined : page.at(-1)?.at),
+    getNextPageParam: (page) => (page.length < JOURNAL_PAGE ? undefined : page.at(-1)?.cursor),
   })
 
 export const useNotifications = () =>
