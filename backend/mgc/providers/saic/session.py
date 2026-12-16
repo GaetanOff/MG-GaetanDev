@@ -29,6 +29,7 @@ from mgc.providers.base import (
     CommandRejected,
     InvalidCredentials,
     ProviderError,
+    ServerClockWrong,
     ServiceDown,
     SessionInfo,
     SessionState,
@@ -132,7 +133,9 @@ class SaicSession:
             await self._ensure_login(user_initiated=user_initiated)
             try:
                 return await self._run(operation)
-            except SaicLogoutException:
+            except SaicLogoutException as exc:
+                if _is_clock_refusal(exc):
+                    raise ServerClockWrong from None
                 if not user_initiated:
                     self._paused_until = self._clock() + self._takeover_pause
                     logger.info("saic_session_taken_over")
@@ -161,7 +164,9 @@ class SaicSession:
         try:
             async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
                 await self._api.login()
-        except SaicLogoutException:
+        except SaicLogoutException as exc:
+            if _is_clock_refusal(exc):
+                raise ServerClockWrong from None
             self._suspend_logins()
             raise InvalidCredentials from None
         except SaicApiException as exc:
@@ -201,6 +206,11 @@ class SaicSession:
 
 def _is_network_failure(exc: SaicApiException) -> bool:
     return isinstance(exc.__cause__, httpx.HTTPError | OSError)
+
+
+def _is_clock_refusal(exc: SaicApiException) -> bool:
+    """MG refuse en 403 une requête datée d'une mauvaise heure, comme une session perdue."""
+    return "time setting" in exc.saic_message.lower()
 
 
 def _is_outage(exc: SaicApiException) -> bool:

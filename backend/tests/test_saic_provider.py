@@ -11,6 +11,7 @@ from mgc.providers.base import (
     CommandBusy,
     CommandRejected,
     InvalidCredentials,
+    ServerClockWrong,
     ServiceDown,
     SessionState,
     SessionTakenOver,
@@ -171,6 +172,20 @@ async def test_outage_during_login_is_not_a_refusal(
     await provider.read_cached()
     assert provider.session.state is SessionState.ACTIVE
     await provider.close()
+
+
+async def test_wrong_clock_is_named_and_recovers(
+    gateway: FakeGateway, provider: SaicVehicleProvider
+) -> None:
+    """Même code 403 qu'une session perdue : ni l'application officielle, ni le mot de passe."""
+    await provider.read_cached()
+    gateway.clock_refused = True
+    for _ in range(4):
+        with pytest.raises(ServerClockWrong):
+            await provider.read_cached()
+    gateway.clock_refused = False
+    await provider.read_cached()
+    assert provider.session.state is SessionState.ACTIVE
 
 
 async def test_refused_login_is_retried_rarely(gateway: FakeGateway, clock: Clock) -> None:

@@ -24,6 +24,7 @@ from mgc.providers.base import (
     EmptyStatus,
     InvalidCredentials,
     ProviderError,
+    ServerClockWrong,
     ServiceDown,
     SessionState,
     SessionTakenOver,
@@ -83,7 +84,13 @@ class VehicleView(BaseModel):
 
 _ERROR_MESSAGES = {
     error.code: error.message
-    for error in (VehicleUnreachable, ServiceDown, InvalidCredentials, EmptyStatus)
+    for error in (
+        VehicleUnreachable,
+        ServiceDown,
+        InvalidCredentials,
+        EmptyStatus,
+        ServerClockWrong,
+    )
 }
 
 

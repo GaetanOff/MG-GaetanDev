@@ -126,6 +126,8 @@ class FakeGateway:
         self.ignore_commands = False
         self.down = False
         # Réponse brute (statut, corps, type) renvoyée à la place de toutes les autres.
+        # L'heure du client est fausse : MG refuse tout en 403.
+        self.clock_refused = False
         self.outage: tuple[int, str, str] | None = None
         self.turnstile_down = False
         self.spent_tokens: set[str] = set()
@@ -216,6 +218,9 @@ class FakeGateway:
             original_request_content=body,
             base_uri=self.base_uri,
         ).decode()
+        if self.clock_refused:
+            message = "Your device's time setting is incorrect. Please correct it and try again."
+            return self._reply(request, {"code": 403, "message": message})
         if path == "oauth/token":
             return self._reply(request, self._login(plain))
         if not self.token or request.headers.get("blade-auth") != self.token:
