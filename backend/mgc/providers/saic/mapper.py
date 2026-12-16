@@ -189,7 +189,8 @@ def to_status(
         window_rear_right=window[3],
         engine_running=None if basic.engineStatus is None else basic.engineStatus == 1,
         handbrake=None if basic.handBrake is None else basic.handBrake == 1,
-        fuel_pct=_ranged(basic.fuelLevelPrc, 0, 100),
+        # 0 % accompagne surtout les lectures fausses : le dernier niveau connu est gardé.
+        fuel_pct=_ranged(basic.fuelLevelPrc, 1, 100),
         fuel_range_km=_scaled(basic.fuelRange, 10, minimum=0, maximum=20000),
         odometer_km=odometer,
         journey_id=_ranged(basic.currentJourneyId, 1, 2**31),

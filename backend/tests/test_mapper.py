@@ -119,6 +119,11 @@ def test_impossible_odometer_is_unknown(mileage: int) -> None:
     assert status.locked is True
 
 
+def test_empty_gauge_is_unknown() -> None:
+    assert convert(fuelLevelPrc=0).fuel_pct is None
+    assert convert(fuelLevelPrc=1).fuel_pct == 1
+
+
 def test_slight_clock_skew_is_tolerated() -> None:
     ahead = NOW + timedelta(minutes=2)
     assert convert(at=int(ahead.timestamp())).captured_at <= NOW
