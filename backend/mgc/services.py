@@ -23,6 +23,8 @@ from mgc.core.crypto import SecretBox
 from mgc.core.db import build_engine, build_session_factory, utcnow
 from mgc.core.ratelimit import SlidingWindowLimiter
 from mgc.notifications.service import Notifier
+from mgc.schedules.service import ScheduleRunner
+from mgc.schedules.weather import DemoWeather, OpenMeteo
 from mgc.settings.preferences import Preferences, load_preferences
 from mgc.vehicle.messages import MessageWatcher
 from mgc.vehicle.models import AppMeta
@@ -54,6 +56,14 @@ class Services:
         self.vehicles = VehicleService(self.sessions, settings, self.notifier)
         self.commands = CommandService(self.sessions, self.vehicles, self.notifier)
         self.scheduler = SyncScheduler(self.vehicles)
+        self.schedules = ScheduleRunner(
+            self.sessions,
+            settings.tz,
+            self.vehicles,
+            self.commands,
+            self.notifier,
+            DemoWeather() if settings.is_demo else OpenMeteo(settings.weather_url),
+        )
         self.messages = MessageWatcher(
             self.sessions, settings, self.notifier, self.vehicles, on_start=self.scheduler.nudge
         )
@@ -65,6 +75,9 @@ class Services:
         # Plafond tous réseaux confondus, contre une attaque répartie.
         self.login_limiter_total = SlidingWindowLimiter(100, 300)
         self.command_limiter = SlidingWindowLimiter(10, 60)
+        # Raccourcis Siri : par clé, et clés refusées par réseau.
+        self.shortcut_limiter = SlidingWindowLimiter(30, 300)
+        self.shortcut_failures = SlidingWindowLimiter(20, 300)
         self.account_limiter = SlidingWindowLimiter(4, 600)
         self.login_challenges = LoginChallenges()
         self._lock_connection: AsyncConnection | None = None
@@ -84,6 +97,7 @@ class Services:
             await self._start_live()
         self.scheduler.start()
         self.messages.start()
+        self.schedules.start()
         self._lock_task = asyncio.create_task(self._guard_lock())
         logger.info("started", extra={"mode": self.settings.app_mode})
 
@@ -135,6 +149,7 @@ class Services:
         if self._lock_task is not None:
             self._lock_task.cancel()
             await asyncio.gather(self._lock_task, return_exceptions=True)
+        await self.schedules.stop()
         await self.messages.stop()
         await self.scheduler.stop()
         await self.commands.shutdown()

@@ -146,6 +146,26 @@ qu'elle souffle. Tant qu'elle tourne, les autres commandes peuvent être refusé
 **Le moteur peut démarrer.** C'est constaté en chauffage sur le MG ZS Hybrid+, qui partage le même système
 hybride. L'application avertit donc de ne jamais lancer la climatisation dans un local fermé.
 
+### Chauffage programmé
+
+MG ne propose pas de programmation de la climatisation sur la MG3. **C'est votre serveur qui envoie la
+commande « Chaud » à l'heure choisie**, exactement comme si vous la lanciez depuis l'application. Il en
+découle :
+
+- **la confirmation se donne à l'activation.** Le moteur peut démarrer : n'activez jamais une
+  programmation pour une voiture garée dans un local fermé ;
+- **chaque chauffage compte dans le quota** d'environ trois commandes de climatisation à distance. Si MG
+  le refuse, la notification reprend son motif ;
+- un chauffage part au plus une fois par jour et par programmation, même si le serveur redémarre. Si le
+  serveur était arrêté à l'heure prévue, il ne part pas plus de 10 minutes en retard ;
+- il ne part pas si la voiture roule.
+
+**Seulement s'il fait froid.** La MG3 ne mesure pas la température extérieure (`EXTEMP=0`). La prévision
+vient d'[Open-Meteo](https://open-meteo.com/), un service gratuit et sans compte, pour l'heure prévue, à la
+dernière position connue de la voiture arrondie au centième de degré, soit environ 1 km. Si la prévision
+ne peut pas être lue, le chauffage ne part pas et vous êtes prévenu. Un matin plus doux que le seuil reste
+dans l'historique, sans notification. `WEATHER_URL` permet d'utiliser un autre serveur compatible.
+
 ### Sièges chauffants
 
 Les deux sièges partent dans **la même requête**, avec 3 pour « allumé » et 0 pour « éteint ». La voiture

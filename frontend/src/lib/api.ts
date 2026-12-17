@@ -80,11 +80,15 @@ export type CommandStatus =
   | 'unconfirmed'
   | 'failed'
 
+/** Qui a demandé la commande : vous dans l'app, une programmation ou un raccourci. */
+export type CommandSource = 'app' | 'schedule' | 'shortcut'
+
 export interface Command {
   id: string
   /** Le dégivrage arrière n'est plus proposé, mais l'historique en garde la trace. */
   type: CommandType | 'rear_window_heat'
   params: CommandParams
+  source: CommandSource
   status: CommandStatus
   error_code: string | null
   detail: string | null
@@ -182,9 +186,40 @@ export interface Preferences {
   notify_vehicle_info: boolean
   notify_alarm: boolean
   notify_vehicle_start: boolean
+  notify_schedule: boolean
   fan_before_climate: boolean
   show_hybrid_battery: boolean
   ask_password: boolean
+}
+
+/** Chauffage programmé. Heure du serveur, jours de 0 (lundi) à 6 (dimanche). */
+export interface ClimateSchedule {
+  id: number
+  enabled: boolean
+  start_time: string
+  weekdays: number[]
+  /** Seulement si la prévision est sous ce seuil, en °C. null : chaque fois. */
+  below_c: number | null
+  next_run_at: string | null
+}
+
+export type ScheduleInput = Pick<ClimateSchedule, 'start_time' | 'weekdays' | 'below_c' | 'enabled'>
+
+export type ShortcutAction = 'read' | 'lock' | 'climate' | 'find_car' | 'unlock'
+
+/** Clé d'un raccourci Siri. Le serveur n'en garde que l'empreinte. */
+export interface ShortcutKey {
+  id: string
+  name: string
+  actions: ShortcutAction[]
+  created_at: string
+  last_used_at: string | null
+}
+
+/** Seule réponse qui contient la clé elle-même : elle n'est plus jamais renvoyée. */
+export interface CreatedShortcutKey {
+  key: ShortcutKey
+  token: string
 }
 
 /** Alertes activées chez MG. null : type absent sur cette voiture. */

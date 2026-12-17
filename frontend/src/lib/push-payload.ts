@@ -3,6 +3,8 @@ export interface PushPayload {
   body: string
   url: string
   tag: string
+  /** Notifications non lues, pour la pastille de l'icône. Absent : la pastille ne change pas. */
+  badge?: number
 }
 
 /**
@@ -22,7 +24,12 @@ export function readPushPayload(text: string | undefined): PushPayload {
     const known = Object.entries(payload).filter(
       ([key, value]) => key in fallback && typeof value === 'string' && value !== '',
     )
-    return { ...fallback, ...('title' in payload ? Object.fromEntries(known) : {}) }
+    const badge: unknown = 'badge' in payload ? payload.badge : undefined
+    return {
+      ...fallback,
+      ...('title' in payload ? Object.fromEntries(known) : {}),
+      ...(Number.isInteger(badge) && (badge as number) >= 0 ? { badge: badge as number } : {}),
+    }
   } catch {
     return fallback
   }

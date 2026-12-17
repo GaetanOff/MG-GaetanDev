@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 import { toast } from 'sonner'
+import { Shortcuts } from '@/components/shortcuts'
 import { TwoFactor } from '@/components/two-factor'
 import { Button } from '@/components/ui/button'
 import { Field, SwitchRow } from '@/components/ui/controls'
@@ -255,6 +256,7 @@ function DemoSection() {
 const NOTIFICATIONS: [keyof Preferences, string, string][] = [
   ['notify_alarm', 'Alerte de la voiture', 'Anomalie, alarme ou déplacement signalé par MG'],
   ['notify_vehicle_start', 'Voiture démarrée', 'À chaque démarrage, y compris les vôtres'],
+  ['notify_schedule', 'Chauffage programmé', 'Lancé, ou pourquoi il ne l’a pas été'],
   ['notify_unlocked', 'Voiture restée déverrouillée', 'Après 15 minutes moteur arrêté'],
   ['notify_command_failed', 'Commande échouée', 'Ou restée sans confirmation'],
   ['notify_sync_error', 'Synchronisation interrompue', 'Après environ une heure sans réponse'],
@@ -493,6 +495,7 @@ function AccountSection({ user }: { user: User }) {
       {user.mode === 'live' && <TwoFactor />}
       {user.mode === 'live' && <AskPassword />}
       {user.mode === 'live' && <Devices />}
+      {user.mode === 'live' && <Shortcuts />}
       <Sheet open={changing} onOpenChange={setChanging} title="Changer le mot de passe">
         <PasswordForm onDone={() => setChanging(false)} />
       </Sheet>
@@ -572,7 +575,7 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
         current_password: form.get('current'),
         new_password: form.get('next'),
       })
-      toast.success('Mot de passe changé. Vos autres appareils sont déconnectés.')
+      toast.success('Mot de passe changé. Vos autres appareils et vos clés de raccourci sont retirés.')
       onDone()
     } catch (cause) {
       setError(message(cause))

@@ -10,7 +10,7 @@ from datetime import datetime
 
 import requests
 from pywebpush import WebPushException, webpush
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from urllib3.exceptions import LocationParseError
 from urllib3.util import parse_url
@@ -98,15 +98,38 @@ class Notifier:
             # Une étiquette identique remplace la notification précédente : chaque message MG a la
             # sienne, pour qu'une seconde alerte n'efface pas la première.
             tag = f"{type.value}-{external_id}" if external_id else type.value
+            # Pastille de l'icône : les notifications non lues, celle-ci comprise.
+            unread = await db.scalar(
+                select(func.count())
+                .select_from(Event)
+                .where(Event.vehicle_id == vehicle_id, Event.notified, Event.read_at.is_(None))
+            )
             task = asyncio.create_task(
-                self.push(title=title, body=body, url=url, tag=tag, urgent=urgent)
+                self.push(
+                    title=title, body=body, url=url, tag=tag, urgent=urgent, badge=unread or 0
+                )
             )
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
-    async def push(self, *, title: str, body: str, url: str, tag: str, urgent: bool = False) -> int:
-        """Envoie à tous les appareils abonnés. Renvoie le nombre d'envois acceptés."""
-        payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag})
+    async def push(
+        self,
+        *,
+        title: str,
+        body: str,
+        url: str,
+        tag: str,
+        urgent: bool = False,
+        badge: int | None = None,
+    ) -> int:
+        """Envoie à tous les appareils abonnés. Renvoie le nombre d'envois acceptés.
+
+        `badge` : nombre affiché sur l'icône de l'application. None le laisse tel quel.
+        """
+        content: dict[str, str | int] = {"title": title, "body": body, "url": url, "tag": tag}
+        if badge is not None:
+            content["badge"] = badge
+        payload = json.dumps(content)
         expired = []
         accepted = 0
         # Un envoi à la fois, sans connexion à la base : un service lent ne doit rien bloquer.

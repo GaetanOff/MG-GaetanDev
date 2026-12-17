@@ -3,6 +3,7 @@ import { Bell } from 'lucide-react'
 import { useState } from 'react'
 import { IconButton } from '@/components/ui/button'
 import { Sheet } from '@/components/ui/sheet'
+import { useAppBadge } from '@/lib/badge'
 import { formatMoment } from '@/lib/format'
 import { useMarkNotificationsRead, useNotifications } from '@/lib/queries'
 
@@ -11,6 +12,7 @@ export function NotificationsButton() {
   const { data } = useNotifications()
   const markRead = useMarkNotificationsRead()
   const unread = data?.unread ?? 0
+  useAppBadge(data?.unread)
 
   const onOpenChange = (next: boolean) => {
     setOpen(next)

@@ -21,9 +21,12 @@ from mgc.core.logging import configure_logging
 from mgc.core.web import install_web, security_headers
 from mgc.history.routes import router as history_router
 from mgc.notifications.routes import router as notifications_router
+from mgc.schedules.routes import router as schedules_router
 from mgc.services import AppServices, Services
 from mgc.settings.routes import router as settings_router
 from mgc.settings.routes import saic_router
+from mgc.shortcuts.routes import manage_router as shortcut_keys_router
+from mgc.shortcuts.routes import router as shortcuts_router
 from mgc.vehicle.routes import router as vehicle_router
 
 
@@ -62,7 +65,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (SQLAlchemyError, OSError, TimeoutError):
             status = "database_unavailable"
         else:
-            if not (services.scheduler.alive and services.messages.alive):
+            if not (
+                services.scheduler.alive and services.messages.alive and services.schedules.alive
+            ):
                 status = "background_stopped"
         if status != "ok":
             response.status_code = 503
@@ -74,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         commands_router,
         history_router,
         notifications_router,
+        schedules_router,
         settings_router,
     ):
         app.include_router(router)
@@ -87,5 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     else:
         app.include_router(saic_router)
         app.include_router(totp_router)
+        app.include_router(shortcut_keys_router)
+        app.include_router(shortcuts_router)
     install_web(app, settings)
     return app

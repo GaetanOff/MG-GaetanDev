@@ -34,6 +34,7 @@ class CommandOut(BaseModel):
     id: uuid.UUID
     type: str
     params: dict[str, Any]
+    source: str
     status: str
     error_code: str | None
     detail: str | None

@@ -3,13 +3,14 @@ import { Lock, LockOpen, type LucideIcon, Square } from 'lucide-react'
 import type { CSSProperties } from 'react'
 import { Link } from 'react-router'
 import { ClimateIcon } from '@/components/climate-icon'
+import { ClimateSchedules } from '@/components/climate-schedules'
 import { useConfirmedCommand } from '@/components/command-confirm'
 import { Button } from '@/components/ui/button'
 import { LoadError, Message, PageTitle, Panel, SectionTitle, Skeleton } from '@/components/ui/states'
 import { HeatedSeats } from '@/components/vehicle/heated-seats'
 import type { ClimateMode, CommandType, Vehicle } from '@/lib/api'
 import { EFFECTS, useClimateEffect } from '@/lib/climate'
-import { STATUS_LABELS, commandLabel, statusTone } from '@/lib/commands'
+import { STATUS_LABELS, commandLabel, sourceNote, statusTone } from '@/lib/commands'
 import { formatMoment } from '@/lib/format'
 import { useDashboard, useJournal } from '@/lib/queries'
 
@@ -42,6 +43,8 @@ function Commands({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boo
   const capabilities = new Map(vehicle.commands.map((c) => [c.type, c]))
   const disabled = busy || unavailable
   const has = (type: CommandType) => capabilities.has(type)
+  const climateModes = capabilities.get('climate_start')?.modes
+  const canHeat = has('climate_start') && (!climateModes || climateModes.includes('heat'))
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
@@ -55,6 +58,7 @@ function Commands({ vehicle, unavailable }: { vehicle: Vehicle; unavailable: boo
             offered={capabilities.get('climate_start')?.modes ?? null}
           />
         )}
+        {canHeat && <ClimateSchedules disabled={unavailable} />}
       </div>
       <div className="grid min-w-0 gap-4">
         {has('seat_heat') && (
@@ -269,7 +273,9 @@ function RecentCommands() {
                 <span>
                   {commandLabel(command)}
                   <span className="block text-sm text-muted">
-                    {formatMoment(command.created_at)}
+                    {[formatMoment(command.created_at), sourceNote(command.source)]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </span>
                 </span>
                 <span className={clsx('text-sm', TONES[statusTone(command.status)])}>

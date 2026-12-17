@@ -10,7 +10,9 @@ import {
   type AlarmSwitches,
   ApiError,
   type AppConfig,
+  type ClimateSchedule,
   type Command,
+  type CreatedShortcutKey,
   type CommandParams,
   type CommandType,
   type Dashboard,
@@ -20,6 +22,9 @@ import {
   type Notification,
   type Preferences,
   type SaicAccount,
+  type ScheduleInput,
+  type ShortcutAction,
+  type ShortcutKey,
   type Stats,
   type StatsRange,
   type TotpStatus,
@@ -73,6 +78,8 @@ export const keys = {
   alarms: ['alarms'] as const,
   sessions: ['sessions'] as const,
   totp: ['totp'] as const,
+  schedules: ['schedules'] as const,
+  shortcutKeys: ['shortcut-keys'] as const,
 }
 
 export function useUser() {
@@ -311,6 +318,79 @@ export function useDisconnectDevice() {
   return useMutation({
     mutationFn: (id: string) => del<void>(`/auth/sessions/${id}`),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.sessions }),
+  })
+}
+
+export const useSchedules = () =>
+  useQuery({ queryKey: keys.schedules, queryFn: () => get<ClimateSchedule[]>('/schedules') })
+
+export interface ScheduleChange extends ScheduleInput {
+  id?: number
+  /** Le moteur peut démarrer : activer une programmation se confirme. */
+  confirmed?: boolean
+}
+
+export function useSaveSchedule() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, below_c, confirmed = false, ...rest }: ScheduleChange) =>
+      id === undefined
+        ? post<ClimateSchedule>('/schedules', { ...rest, below_c, confirmed })
+        : patch<ClimateSchedule>(`/schedules/${id}`, {
+            ...rest,
+            ...(below_c === null ? { clear_below: true } : { below_c }),
+            confirmed,
+          }),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.schedules }),
+  })
+}
+
+export function useToggleSchedule() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
+      patch<ClimateSchedule>(`/schedules/${id}`, { enabled, confirmed: enabled }),
+    onMutate: async ({ id, enabled }) => {
+      await client.cancelQueries({ queryKey: keys.schedules })
+      const previous = client.getQueryData<ClimateSchedule[]>(keys.schedules)
+      client.setQueryData<ClimateSchedule[]>(keys.schedules, (list) =>
+        list?.map((s) => (s.id === id ? { ...s, enabled } : s)),
+      )
+      return { previous }
+    },
+    onError: (_error, _change, context) => client.setQueryData(keys.schedules, context?.previous),
+    onSettled: () => client.invalidateQueries({ queryKey: keys.schedules }),
+  })
+}
+
+export function useDeleteSchedule() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => del<void>(`/schedules/${id}`),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.schedules }),
+  })
+}
+
+export const useShortcutKeys = () =>
+  useQuery({
+    queryKey: keys.shortcutKeys,
+    queryFn: () => get<ShortcutKey[]>('/settings/shortcuts'),
+  })
+
+export function useCreateShortcutKey() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { name: string; actions: ShortcutAction[]; password: string }) =>
+      post<CreatedShortcutKey>('/settings/shortcuts', body),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.shortcutKeys }),
+  })
+}
+
+export function useRevokeShortcutKey() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => del<void>(`/settings/shortcuts/${id}`),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.shortcutKeys }),
   })
 }
 

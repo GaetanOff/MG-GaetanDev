@@ -19,6 +19,10 @@ Elles demandent, dans cet ordre :
 
 Le bouton **Envoyer un test** vérifie toute la chaîne.
 
+La **pastille de l'icône** compte les notifications non lues. Chaque notification la met à jour, même
+application fermée, et elle disparaît quand vous les lisez dans l'application. Comme les notifications,
+elle demande l'application installée et autorisée.
+
 ### Limites de Safari
 
 - Aucune notification n'est possible depuis un onglet Safari.
@@ -28,6 +32,48 @@ Le bouton **Envoyer un test** vérifie toute la chaîne.
 - iOS peut retarder les notifications, notamment en économie d'énergie ou en mode Concentration.
 - Il n'y a ni widget, ni bouton dans la notification, ni exécution en arrière-plan. C'est le serveur qui
   surveille la voiture, pas le téléphone.
+
+## Siri et Raccourcis
+
+« Dis Siri, verrouille la voiture », « Combien d'essence ? », « Où est garée ma voiture ? » : l'app
+**Raccourcis** d'iOS appelle votre serveur avec une clé. Disponible avec votre voiture, pas en démo.
+
+### Créer la clé
+
+**Réglages > Votre compte > Siri et Raccourcis > Créer une clé.** Choisissez les actions confiées à la
+clé et confirmez avec votre mot de passe. La clé et les adresses s'affichent **une seule fois** : gardez
+cette fenêtre ouverte pendant que vous créez les raccourcis.
+
+| Action | Méthode | Adresse, après `https://votre-serveur/api/shortcuts/` | Dernière action du raccourci |
+|---|---|---|---|
+| État : verrouillage, carburant, autonomie | GET | `status` | Énoncer le texte |
+| Position | GET | `location` | Ouvrir les URL |
+| Verrouiller | POST | `commands/lock` | Énoncer le texte |
+| Chauffer, refroidir, ventiler | POST | `commands/heat`, `commands/cool`, `commands/fan` | Énoncer le texte |
+| Arrêter la climatisation | POST | `commands/climate-stop` | Énoncer le texte |
+| Feux, feux et klaxon | POST | `commands/lights`, `commands/horn` | Énoncer le texte |
+| Déverrouiller | POST | `commands/unlock` | Énoncer le texte |
+
+### Créer un raccourci
+
+1. Dans **Raccourcis**, touchez **+**.
+2. Ajoutez l'action **Obtenir le contenu de l'URL** et collez l'adresse.
+3. Touchez la flèche de l'action. Choisissez la **Méthode**, puis dans **En-têtes**, ajoutez la clé
+   `Authorization` avec la valeur copiée, qui commence par `Bearer mgc_`.
+4. Ajoutez l'action indiquée dans la dernière colonne du tableau.
+5. Nommez le raccourci avec la phrase à dire à Siri, par exemple « Verrouille la voiture ».
+
+Une commande attend la réponse de la voiture, jusqu'à 40 secondes. Siri ne dit « c'est fait » que si la
+voiture l'a confirmé, comme l'application.
+
+### Sécurité
+
+- Une clé ne fait que ce qu'on lui a confié. Le déverrouillage n'est pas coché par défaut, et il est
+  refusé à toutes les clés si **Mot de passe pour déverrouiller** est activé.
+- Le serveur ne garde que l'empreinte de la clé. Elle se retire dans **Réglages**, et **changer de mot
+  de passe retire toutes les clés**.
+- La clé est rangée dans le raccourci : quiconque peut lancer le raccourci sur votre iPhone, y compris
+  par Siri, peut faire ce que la clé permet. Ne confiez le déverrouillage qu'en connaissance de cause.
 
 ## Hors ligne
 
