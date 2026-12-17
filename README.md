@@ -8,6 +8,8 @@ iPhone et hébergée chez vous.
 - Statistiques, trajets et consommation estimée, déduits de vos propres relevés
 - Alertes et démarrages signalés par MG, oubli de verrouillage, notifications sur le téléphone
 - Dernière position connue et journal
+- Validation en deux étapes, avec Microsoft Authenticator, Google Authenticator, Bitwarden ou une
+  autre application d'authentification
 - Mode démo complet, sans compte MG
 
 ## Démarrer

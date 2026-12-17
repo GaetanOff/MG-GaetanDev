@@ -13,6 +13,7 @@ from mgc import models  # noqa: F401  (déclare toutes les tables)
 from mgc.auth.deps import CsrfMiddleware
 from mgc.auth.routes import demo_router
 from mgc.auth.routes import router as auth_router
+from mgc.auth.twofactor import router as totp_router
 from mgc.commands.routes import router as commands_router
 from mgc.core.config import AppMode, Settings, get_settings
 from mgc.core.errors import install_error_handlers
@@ -85,5 +86,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(scenario_router)
     else:
         app.include_router(saic_router)
+        app.include_router(totp_router)
     install_web(app, settings)
     return app

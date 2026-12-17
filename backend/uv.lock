@@ -1172,6 +1172,7 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "pywebpush" },
     { name = "saic-ismart-client-ng" },
+    { name = "segno" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
@@ -1197,6 +1198,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.10" },
     { name = "pywebpush", specifier = ">=2.0" },
     { name = "saic-ismart-client-ng", specifier = "==0.16.2" },
+    { name = "segno", specifier = ">=1.6.6" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.43" },
     { name = "tzdata", specifier = ">=2025.2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.35" },
@@ -1853,6 +1855,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/7a/8c/5daaa15cc5aac52b10544a7428fb77523eb4c4459bc0045000587138c49b/saic_ismart_client_ng-0.16.2.tar.gz", hash = "sha256:a20e2f76d169b3c1ae03c909bcb43829a7b6273bdd72fe2db4e9888e21a0d17c", size = 26694, upload-time = "2026-12-13T10:17:42.889Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/dc/6c/cd1cc5a117e8688e8dcfc89ac22d9b76cc6029b1b6377aaf5d6cded33a93/saic_ismart_client_ng-0.16.2-py3-none-any.whl", hash = "sha256:1bd551f885d367808ec33c10b202738a17037ddb0dd2fafd47b92149a6a6fcbb", size = 36162, upload-time = "2026-12-13T10:17:43.755Z" },
+]
+
+[[package]]
+name = "segno"
+version = "1.6.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1c/2e/b396f750c53f570055bf5a9fc1ace09bed2dff013c73b7afec5702a581ba/segno-1.6.6.tar.gz", hash = "sha256:e60933afc4b52137d323a4434c8340e0ce1e58cec71439e46680d4db188f11b3", size = 1628586, upload-time = "2025-03-12T22:12:53.324Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d6/02/12c73fd423eb9577b97fc1924966b929eff7074ae6b2e15dd3d30cb9e4ae/segno-1.6.6-py3-none-any.whl", hash = "sha256:28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7", size = 76503, upload-time = "2025-03-12T22:12:48.106Z" },
 ]
 
 [[package]]

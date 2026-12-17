@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test'
+import { createHmac } from 'node:crypto'
+import { type Page, expect, test } from '@playwright/test'
 
 // Remplace le script de Cloudflare. Il délivre des jetons que le serveur de test n'accepte
 // qu'une fois, comme les vrais.
@@ -121,4 +122,66 @@ test('le script de Cloudflare ne survit pas à la connexion', async ({ page }) =
   await page.getByRole('button', { name: 'Se connecter' }).click()
   await expect(page.getByRole('link', { name: 'Réglages' }).first()).toBeVisible()
   expect(await page.evaluate(() => 'turnstile' in window)).toBe(false)
+})
+
+
+/** Code TOTP (RFC 6238), celui qu'afficherait l'application d'authentification. */
+function totp(secret: string, at = Date.now()): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+  const bits = [...secret].map((c) => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('')
+  const key = Buffer.from(bits.match(/.{8}/g)?.map((b) => Number.parseInt(b, 2)) ?? [])
+  const counter = Buffer.alloc(8)
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)))
+  const digest = createHmac('sha1', key).update(counter).digest()
+  const offset = (digest.at(-1) ?? 0) & 0x0f
+  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+
+async function signIn(page: Page) {
+  await page.goto('/')
+  await page.getByLabel('Adresse e-mail').fill('proprietaire@example.com')
+  await page.getByLabel('Mot de passe').fill('un-mot-de-passe-solide')
+  await page.getByRole('button', { name: 'Se connecter' }).click()
+}
+
+test('la validation en deux étapes s’active, puis protège la connexion', async ({ page }) => {
+  test.slow()
+  await signIn(page)
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  await page.getByRole('link', { name: 'Réglages' }).first().click()
+  await page.getByRole('button', { name: 'Activer', exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: 'Activer la validation en deux étapes' })
+  await sheet.getByLabel('Mot de passe').fill('un-mot-de-passe-solide')
+  await sheet.getByRole('button', { name: 'Continuer' }).click()
+  await expect(sheet.getByRole('img', { name: /QR code/ })).toBeVisible()
+  await sheet.getByText('Saisir la clé à la main').click()
+  const secret = (await sheet.locator('code').innerText()).replaceAll(' ', '')
+  await sheet.getByLabel(/Code à 6 chiffres/).fill('000000')
+  await sheet.getByRole('button', { name: 'Activer' }).click()
+  await expect(sheet.getByRole('alert')).toContainText('Code incorrect')
+  await sheet.getByLabel(/Code à 6 chiffres/).fill(totp(secret))
+  await sheet.getByRole('button', { name: 'Activer' }).click()
+  const list = sheet.getByRole('list', { name: 'Codes de secours' })
+  await expect(list.getByRole('listitem')).toHaveCount(10)
+  const codes = await list.getByRole('listitem').allInnerTexts()
+  expect(codes).toHaveLength(10)
+  await sheet.getByRole('button', { name: "C'est noté" }).click()
+  await expect(page.getByText('Il reste 10 codes de secours.', { exact: false })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Se déconnecter' }).click()
+  await signIn(page)
+  const code = page.getByLabel('Code à 6 chiffres')
+  await expect(code).toBeFocused()
+  // Le code juste suivant : celui de l'activation ne resservira pas.
+  await code.fill(totp(secret, Date.now() + 30_000))
+  await page.getByRole('button', { name: 'Valider' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+
+  await page.getByRole('link', { name: 'Réglages' }).first().click()
+  await page.getByRole('button', { name: 'Désactiver', exact: true }).click()
+  const off = page.getByRole('dialog', { name: /Désactiver la validation/ })
+  await off.getByLabel('Mot de passe').fill('un-mot-de-passe-solide')
+  await off.getByLabel(/code de secours/).fill(codes[0] ?? '')
+  await off.getByRole('button', { name: 'Désactiver' }).click()
+  await expect(page.getByRole('button', { name: 'Activer', exact: true })).toBeVisible()
 })

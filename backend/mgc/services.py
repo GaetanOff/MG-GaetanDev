@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from mgc.auth.models import User
+from mgc.auth.service import LoginChallenges
 from mgc.auth.turnstile import Turnstile
 from mgc.commands.service import CommandService
 from mgc.core.config import AppMode, Settings
@@ -65,6 +66,7 @@ class Services:
         self.login_limiter_total = SlidingWindowLimiter(100, 300)
         self.command_limiter = SlidingWindowLimiter(10, 60)
         self.account_limiter = SlidingWindowLimiter(4, 600)
+        self.login_challenges = LoginChallenges()
         self._lock_connection: AsyncConnection | None = None
         self._lock_task: asyncio.Task[None] | None = None
         # Arrêt propre : le conteneur redémarre et attend son tour.

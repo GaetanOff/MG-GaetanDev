@@ -1,4 +1,4 @@
-"""Administration : `mgc migrate`, `mgc create-user`, `mgc gen-keys`, `mgc saic-probe`."""
+"""Administration : `mgc migrate`, `create-user`, `disable-2fa`, `gen-keys` et `saic-probe`."""
 
 from __future__ import annotations
 
@@ -100,6 +100,24 @@ def create_user(email: str) -> None:
         sys.exit(exc.message)
 
 
+async def _disable_2fa(email: str) -> None:
+    from mgc.auth.models import User
+    from mgc.auth.service import normalize_email
+    from mgc.auth.twofactor import clear
+
+    engine = build_engine(get_settings().database_url)
+    try:
+        async with build_session_factory(engine)() as db:
+            user = await db.scalar(select(User).where(User.email == normalize_email(email)))
+            if user is None:
+                sys.exit("Aucun compte avec cette adresse.")
+            clear(user)
+            await db.commit()
+            print("Validation en deux étapes désactivée. Réactivez-la depuis les réglages.")
+    finally:
+        await engine.dispose()
+
+
 def gen_keys() -> None:
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -178,6 +196,10 @@ def main() -> None:
     commands.add_parser("migrate", help="crée ou met à jour la base")
     user = commands.add_parser("create-user", help="crée un compte ou remplace son mot de passe")
     user.add_argument("email")
+    two_factor = commands.add_parser(
+        "disable-2fa", help="retire la validation en deux étapes d'un compte (téléphone perdu)"
+    )
+    two_factor.add_argument("email")
     commands.add_parser("gen-keys", help="génère les secrets du fichier .env")
     probe = commands.add_parser(
         "saic-probe", help="affiche les données brutes de MG, sans commande"
@@ -189,6 +211,8 @@ def main() -> None:
             migrate()
         case "create-user":
             create_user(args.email)
+        case "disable-2fa":
+            asyncio.run(_disable_2fa(args.email))
         case "gen-keys":
             gen_keys()
         case "saic-probe":

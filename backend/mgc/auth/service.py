@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from weakref import WeakKeyDictionary
 
@@ -221,3 +223,49 @@ async def close_other_sessions(db: AsyncSession, session: UserSession) -> None:
         )
     )
     await db.commit()
+
+
+@dataclass
+class _Challenge:
+    user_id: uuid.UUID
+    expires_at: datetime
+    attempts: int = 0
+
+
+class LoginChallenges:
+    """Connexions dont le mot de passe est bon et qui attendent le code de l'application.
+
+    En mémoire : l'API tourne dans un seul processus, et un redémarrage ne coûte qu'une nouvelle
+    saisie du mot de passe.
+    """
+
+    _TTL = timedelta(minutes=5)
+    _ATTEMPTS = 5
+    _MAX = 200
+
+    def __init__(self) -> None:
+        self._pending: dict[str, _Challenge] = {}
+
+    def open(self, user_id: uuid.UUID, now: datetime) -> str:
+        self._pending = {k: v for k, v in self._pending.items() if v.expires_at > now}
+        if len(self._pending) >= self._MAX:
+            raise TooManyRequests(60)
+        token = secrets.token_urlsafe(32)
+        self._pending[sha256_hex(token)] = _Challenge(user_id, now + self._TTL)
+        return token
+
+    def attempt(self, token: str, now: datetime) -> uuid.UUID | None:
+        """Compte un essai de code. None : connexion expirée, ou trop d'essais."""
+        key = sha256_hex(token)
+        challenge = self._pending.get(key)
+        if challenge is None or challenge.expires_at <= now:
+            self._pending.pop(key, None)
+            return None
+        challenge.attempts += 1
+        if challenge.attempts > self._ATTEMPTS:
+            del self._pending[key]
+            return None
+        return challenge.user_id
+
+    def close(self, token: str) -> None:
+        self._pending.pop(sha256_hex(token), None)

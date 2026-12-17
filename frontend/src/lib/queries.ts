@@ -22,6 +22,7 @@ import {
   type SaicAccount,
   type Stats,
   type StatsRange,
+  type TotpStatus,
   type Trip,
   type User,
   del,
@@ -71,6 +72,7 @@ export const keys = {
   saic: ['saic'] as const,
   alarms: ['alarms'] as const,
   sessions: ['sessions'] as const,
+  totp: ['totp'] as const,
 }
 
 export function useUser() {
@@ -297,6 +299,9 @@ export function useEnableAlarms() {
     onSuccess: (switches) => client.setQueryData(keys.alarms, switches),
   })
 }
+
+export const useTotpStatus = () =>
+  useQuery({ queryKey: keys.totp, queryFn: () => get<TotpStatus>('/auth/totp') })
 
 export const useDeviceSessions = () =>
   useQuery({ queryKey: keys.sessions, queryFn: () => get<DeviceSession[]>('/auth/sessions') })

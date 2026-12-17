@@ -14,6 +14,7 @@ dependencies = [
     "pydantic-settings>=2.10",
     "pywebpush>=2.0",
     "saic-ismart-client-ng==0.16.2",
+    "segno>=1.6.6",
     "sqlalchemy[asyncio]>=2.0.43",
     "tzdata>=2025.2",
     "uvicorn[standard]>=0.35",

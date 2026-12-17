@@ -1,11 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useState } from 'react'
+import { KeyRound, Smartphone } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/controls'
 import { useTurnstile } from '@/components/turnstile'
 import { LoadError } from '@/components/ui/states'
 import { VehicleStage } from '@/components/vehicle/vehicle-stage'
-import { type AppMode, type User, get, post } from '@/lib/api'
+import {
+  ApiError,
+  type AppMode,
+  type TotpChallenge,
+  type User,
+  get,
+  needsCode,
+  post,
+} from '@/lib/api'
 import { keys } from '@/lib/queries'
 
 interface AuthStatus {
@@ -53,28 +62,68 @@ function useSignIn(siteKey: string | null) {
   const turnstile = useTurnstile(siteKey)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
+  const [challenge, setChallenge] = useState<string | null>(null)
+
+  const finish = (user: User) => {
+    if (siteKey) {
+      // Repart d'une page neuve : le script de Cloudflare ne reste pas en mémoire ensuite.
+      window.location.replace('/')
+      return
+    }
+    client.setQueryData(keys.user, user)
+  }
+
+  const fail = (cause: unknown) => {
+    setError(cause instanceof Error ? cause.message : 'La connexion a échoué.')
+    setPending(false)
+  }
+
   const signIn = async (path: string, body: object = {}) => {
     setPending(true)
     setError(null)
     try {
-      const user = await post<User>(path, { ...body, ...turnstile.payload })
-      if (siteKey) {
-        // Repart d'une page neuve : le script de Cloudflare ne reste pas en mémoire ensuite.
-        window.location.replace('/')
+      const reply = await post<User | TotpChallenge>(path, { ...body, ...turnstile.payload })
+      if (needsCode(reply)) {
+        setChallenge(reply.challenge)
+        setPending(false)
         return
       }
-      client.setQueryData(keys.user, user)
+      finish(reply)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'La connexion a échoué.')
-      setPending(false)
+      fail(cause)
       turnstile.reset()
     }
   }
-  return { signIn, error, pending, turnstile }
+
+  /** Seconde étape. L'anti-robot a déjà servi : il n'est pas redemandé. */
+  const confirmCode = async (code: string) => {
+    setPending(true)
+    setError(null)
+    try {
+      finish(await post<User>('/auth/login/totp', { challenge, code }))
+    } catch (cause) {
+      fail(cause)
+      if (cause instanceof ApiError && cause.code === 'login_expired') {
+        setChallenge(null)
+        turnstile.reset()
+      }
+    }
+  }
+
+  const restart = () => {
+    setChallenge(null)
+    setError(null)
+    turnstile.reset()
+  }
+
+  return { signIn, confirmCode, restart, challenge, error, pending, turnstile }
 }
 
 function LoginForm({ siteKey }: { siteKey: string | null }) {
-  const { signIn, error, pending, turnstile } = useSignIn(siteKey)
+  const { signIn, confirmCode, restart, challenge, error, pending, turnstile } = useSignIn(siteKey)
+  if (challenge) {
+    return <CodeForm error={error} pending={pending} onSubmit={confirmCode} onCancel={restart} />
+  }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -112,6 +161,64 @@ function LoginForm({ siteKey }: { siteKey: string | null }) {
       >
         Se connecter
       </Button>
+    </form>
+  )
+}
+
+interface CodeFormProps {
+  error: string | null
+  pending: boolean
+  onSubmit: (code: string) => void
+  onCancel: () => void
+}
+
+function CodeForm({ error, pending, onSubmit, onCancel }: CodeFormProps) {
+  const [recovery, setRecovery] = useState(false)
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    onSubmit(String(new FormData(event.currentTarget).get('code') ?? ''))
+  }
+  return (
+    <form onSubmit={submit} className="grid gap-4">
+      <p className="flex items-center gap-2.5 text-muted">
+        {recovery ? (
+          <KeyRound className="size-5 shrink-0" aria-hidden />
+        ) : (
+          <Smartphone className="size-5 shrink-0" aria-hidden />
+        )}
+        {recovery
+          ? "Saisissez l'un de vos codes de secours. Il ne servira qu'une fois."
+          : "Saisissez le code de MG Companion affiché par votre application d'authentification."}
+      </p>
+      <Field
+        // Change de champ en passant au code de secours : le clavier change aussi.
+        key={String(recovery)}
+        label={recovery ? 'Code de secours' : 'Code à 6 chiffres'}
+        name="code"
+        autoComplete="one-time-code"
+        inputMode={recovery ? 'text' : 'numeric'}
+        autoCapitalize="none"
+        spellCheck={false}
+        maxLength={recovery ? 20 : 6}
+        autoFocus
+        required
+      />
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+      <Button type="submit" variant="primary" pending={pending} className="mt-2">
+        Valider
+      </Button>
+      <div className="flex flex-wrap justify-between gap-2">
+        <Button variant="quiet" className="px-3" onClick={() => setRecovery((value) => !value)}>
+          {recovery ? "Utiliser l'application" : 'Utiliser un code de secours'}
+        </Button>
+        <Button variant="quiet" className="px-3" onClick={onCancel}>
+          Retour
+        </Button>
+      </div>
     </form>
   )
 }

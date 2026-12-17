@@ -224,6 +224,26 @@ export interface User {
   mode: AppMode
 }
 
+/** Mot de passe juste : il reste le code de l'application d'authentification. */
+export interface TotpChallenge {
+  totp_required: true
+  challenge: string
+}
+
+export const needsCode = (reply: User | TotpChallenge): reply is TotpChallenge =>
+  'totp_required' in reply
+
+export interface TotpStatus {
+  enabled: boolean
+  recovery_codes_left: number
+}
+
+export interface TotpSetup {
+  secret: string
+  uri: string
+  qr_code: string
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,

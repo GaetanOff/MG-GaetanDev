@@ -3,7 +3,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import BigInteger, ForeignKey, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from mgc.core.db import Base, utcnow
@@ -16,6 +17,14 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(254), unique=True)
     password_hash: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Validation en deux étapes. Le secret est chiffré par la clé maîtresse. Tant que
+    # `totp_enabled_at` est vide, il attend d'être confirmé par un premier code.
+    totp_secret: Mapped[str | None] = mapped_column(Text)
+    totp_enabled_at: Mapped[datetime | None]
+    # Dernière période acceptée : un code intercepté ne resservira pas.
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger)
+    # Empreintes des codes de secours encore inutilisés.
+    recovery_codes: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
 
 
 class UserSession(Base):

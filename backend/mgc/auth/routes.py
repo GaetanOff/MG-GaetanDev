@@ -65,6 +65,13 @@ class UserOut(BaseModel):
     mode: AppMode
 
 
+class ChallengeOut(BaseModel):
+    """Mot de passe juste : il reste à donner le code de l'application d'authentification."""
+
+    totp_required: bool = True
+    challenge: str
+
+
 class StatusOut(BaseModel):
     mode: AppMode
     has_user: bool
@@ -84,7 +91,7 @@ async def read_status(services: AppServices, db: Db) -> StatusOut:
 @router.post("/login")
 async def login(
     body: LoginIn, request: Request, response: Response, services: AppServices, db: Db
-) -> UserOut:
+) -> UserOut | ChallengeOut:
     email = normalize_email(body.email)
     account_key = f"account:{client_ip(request)}:{email}"
     services.login_limiter_ip.check(client_ip(request))
@@ -95,6 +102,8 @@ async def login(
     user = await authenticate(db, body.email, body.password.get_secret_value())
     services.login_limiter_account.reset(account_key)
     services.login_limiter_total.reset(email)
+    if user.totp_enabled_at is not None:
+        return ChallengeOut(challenge=services.login_challenges.open(user.id, utcnow()))
     token = await open_session(
         db, user, services.settings, utcnow(), user_agent=request.headers.get("user-agent")
     )

@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 import { toast } from 'sonner'
+import { TwoFactor } from '@/components/two-factor'
 import { Button } from '@/components/ui/button'
 import { Field, SwitchRow } from '@/components/ui/controls'
 import { Sheet } from '@/components/ui/sheet'
@@ -489,6 +490,7 @@ function AccountSection({ user }: { user: User }) {
         )}
         <Button onClick={logout}>Se déconnecter</Button>
       </div>
+      {user.mode === 'live' && <TwoFactor />}
       {user.mode === 'live' && <AskPassword />}
       {user.mode === 'live' && <Devices />}
       <Sheet open={changing} onOpenChange={setChanging} title="Changer le mot de passe">
