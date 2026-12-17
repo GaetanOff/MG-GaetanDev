@@ -255,6 +255,7 @@ function DemoSection() {
 const NOTIFICATIONS: [keyof Preferences, string, string][] = [
   ['notify_alarm', 'Alerte de la voiture', 'Anomalie, alarme ou déplacement signalé par MG'],
   ['notify_vehicle_start', 'Voiture démarrée', 'À chaque démarrage, y compris les vôtres'],
+  ['notify_schedule', 'Chauffage programmé', 'Lancé, ou pourquoi il ne l’a pas été'],
   ['notify_unlocked', 'Voiture restée déverrouillée', 'Après 15 minutes moteur arrêté'],
   ['notify_command_failed', 'Commande échouée', 'Ou restée sans confirmation'],
   ['notify_sync_error', 'Synchronisation interrompue', 'Après environ une heure sans réponse'],

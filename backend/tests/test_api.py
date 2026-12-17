@@ -98,6 +98,10 @@ PROTECTED = [
     ("POST", "/api/auth/password"),
     ("POST", "/api/auth/confirm"),
     ("PUT", "/api/demo/scenario"),
+    ("GET", "/api/schedules"),
+    ("POST", "/api/schedules"),
+    ("PATCH", "/api/schedules/1"),
+    ("DELETE", "/api/schedules/1"),
 ]
 
 

@@ -18,6 +18,7 @@ class EventType(StrEnum):
     REFUEL = "refuel"
     ALARM = "alarm"
     VEHICLE_START = "vehicle_start"
+    SCHEDULE = "schedule"
 
 
 class Event(Base):

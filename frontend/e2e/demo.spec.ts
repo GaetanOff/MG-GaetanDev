@@ -230,3 +230,29 @@ test('se déconnecter ferme l’accès', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Ouvrir la démo' })).toBeVisible()
   expect((await page.request.get('/api/vehicle')).status()).toBe(401)
 })
+
+test('programmer le chauffage se confirme, puis s’affiche et se désactive', async ({ page }) => {
+  await page.goto('/commandes')
+  await page.getByRole('button', { name: 'Programmer un chauffage' }).click()
+  const editor = page.getByRole('dialog', { name: 'Nouveau chauffage' })
+  await editor.getByLabel('Heure de démarrage').fill('06:45')
+  await editor.getByRole('button', { name: 'samedi' }).click()
+  await editor.getByRole('button', { name: 'Programmer' }).click()
+  // Le moteur peut démarrer : rien n'est enregistré avant la confirmation.
+  await expect(editor.getByText(/garage fermé/)).toBeVisible()
+  await editor.getByRole('button', { name: 'Programmer' }).click()
+  await expect(editor).toBeHidden()
+
+  await expect(page.getByText('Du lundi au samedi · sous 3 °C')).toBeVisible()
+  await expect(page.getByText(/^Prochain (aujourd'hui|demain|\w+) à 06:45$/)).toBeVisible()
+  const toggle = page.getByRole('switch', { name: 'Chauffage de 06:45' })
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await page.getByRole('dialog', { name: 'Programmer le chauffage ?' }).getByRole('button', { name: 'Programmer' }).click()
+  await expect(toggle).toBeChecked()
+
+  await page.getByRole('button', { name: 'Modifier le chauffage de 06:45' }).click()
+  await page.getByRole('dialog', { name: 'Modifier le chauffage' }).getByRole('button', { name: 'Supprimer' }).click()
+  await expect(toggle).toBeHidden()
+})

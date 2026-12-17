@@ -24,6 +24,14 @@ class CommandStatus(StrEnum):
 ACTIVE_STATUSES = (CommandStatus.QUEUED, CommandStatus.SENT, CommandStatus.PROCESSING)
 
 
+class CommandSource(StrEnum):
+    """Qui a demandé la commande."""
+
+    APP = "app"
+    SCHEDULE = "schedule"
+    SHORTCUT = "shortcut"
+
+
 class Command(Base):
     __tablename__ = "commands"
     __table_args__ = (
@@ -37,6 +45,9 @@ class Command(Base):
     idempotency_key: Mapped[str] = mapped_column(String(64))
     type: Mapped[str] = mapped_column(String(24))
     params: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    source: Mapped[str] = mapped_column(
+        String(16), default=CommandSource.APP, server_default=CommandSource.APP
+    )
     status: Mapped[str] = mapped_column(String(16), default=CommandStatus.QUEUED)
     error_code: Mapped[str | None] = mapped_column(String(40))
     detail: Mapped[str | None] = mapped_column(String(255))

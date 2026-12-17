@@ -30,6 +30,7 @@ Le navigateur ne parle jamais à MG. Il ne connaît que l'API de votre serveur.
 | `mgc/history` | Détection des trajets et des pleins, statistiques, journal |
 | `mgc/notifications` | Événements, préférences, Web Push |
 | `mgc/settings` | Compte MG chiffré, préférences |
+| `mgc/schedules` | Chauffage programmé et prévision météo |
 
 Les services dépendent du contrat `VehicleProvider`, jamais d'un fournisseur précis.
 
@@ -133,6 +134,7 @@ répond pas, les nouvelles connexions sont refusées ; les sessions ouvertes con
 | MG | En permanence | Tout ce que la voiture lui envoie déjà, plus vos commandes |
 | OpenFreeMap | À l'ouverture de la carte | L'adresse IP de l'appareil, celle de votre site, et le quartier affiché |
 | Apple Plans | Si vous touchez « Y aller à pied » | La position exacte |
+| Open-Meteo | À chaque chauffage programmé « seulement s'il fait froid » | L'adresse IP de votre serveur, la position de la voiture arrondie à environ 1 km, et l'heure du chauffage |
 | Apple, Google, Mozilla, Microsoft | À chaque notification | L'heure et votre contact `VAPID_SUBJECT`. Le contenu est chiffré |
 | Cloudflare | Sur la page de connexion, si Turnstile est activé | L'adresse IP et le navigateur |
 

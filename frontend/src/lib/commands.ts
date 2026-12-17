@@ -1,4 +1,4 @@
-import type { ClimateMode, Command, CommandStatus } from '@/lib/api'
+import type { ClimateMode, Command, CommandSource, CommandStatus } from '@/lib/api'
 
 const CLIMATE_LABELS: Record<ClimateMode, string> = {
   heat: 'Chauffage',
@@ -21,6 +21,15 @@ export function commandLabel({ type, params }: Pick<Command, 'type' | 'params'>)
   if (type === 'climate_start' && params.mode) return CLIMATE_LABELS[params.mode]
   return LABELS[type]
 }
+
+const SOURCES: Record<CommandSource, string | null> = {
+  app: null,
+  schedule: 'programmé',
+  shortcut: 'par raccourci',
+}
+
+/** Précise une commande que vous n'avez pas lancée depuis l'app. */
+export const sourceNote = (source: CommandSource | undefined) => (source ? SOURCES[source] : null)
 
 export const STATUS_LABELS: Record<CommandStatus, string> = {
   queued: 'Envoi',

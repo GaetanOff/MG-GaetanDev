@@ -1,5 +1,6 @@
 import clsx from 'clsx'
 import {
+  AlarmClock,
   Bell,
   Fuel,
   KeyRound,
@@ -16,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/controls'
 import { LoadError, Message, PageTitle, Skeleton } from '@/components/ui/states'
 import type { JournalEntry, JournalKind } from '@/lib/api'
-import { STATUS_LABELS, commandLabel, statusTone } from '@/lib/commands'
+import { STATUS_LABELS, commandLabel, sourceNote, statusTone } from '@/lib/commands'
 import { formatDay, formatTime } from '@/lib/format'
 import { useJournal } from '@/lib/queries'
 
@@ -35,6 +36,7 @@ const EVENT_ICONS: Record<string, LucideIcon> = {
   sync_error: TriangleAlert,
   alarm: Siren,
   vehicle_start: Power,
+  schedule: AlarmClock,
 }
 
 const TONES = { ok: 'text-ok', warn: 'text-warn', danger: 'text-danger', neutral: 'text-muted' }
@@ -123,8 +125,9 @@ function Entry({ entry }: { entry: JournalEntry }) {
           <div>
             <p>{commandLabel(command)}</p>
             <p className="text-sm text-muted">
-              {formatTime(entry.at)}
-              {command.detail && ` · ${command.detail}`}
+              {[formatTime(entry.at), sourceNote(command.source), command.detail]
+                .filter(Boolean)
+                .join(' · ')}
             </p>
           </div>
           <p className={clsx('shrink-0 text-sm', TONES[statusTone(command.status)])}>

@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mgc.commands.models import ACTIVE_STATUSES, Command, CommandStatus
+from mgc.commands.models import ACTIVE_STATUSES, Command, CommandSource, CommandStatus
 from mgc.core.db import SessionFactory, utcnow
 from mgc.core.errors import AppError, Conflict, ServiceUnavailable
 from mgc.notifications.models import EventType
@@ -48,6 +48,7 @@ _LABELS = {
     CommandType.SEAT_HEAT: "Sièges chauffants",
     CommandType.FIND_CAR: "Appel de la voiture",
 }
+_SOURCE_LABELS = {CommandSource.SCHEDULE: "Chauffage programmé"}
 
 
 class ConfirmationRequired(AppError):
@@ -109,6 +110,7 @@ class CommandService:
         command: VehicleCommand,
         confirmed: bool,
         idempotency_key: str,
+        source: CommandSource = CommandSource.APP,
     ) -> Command:
         if command.type in SENSITIVE_COMMANDS and not confirmed:
             raise ConfirmationRequired
@@ -132,7 +134,7 @@ class CommandService:
                     )
                 return existing
             vehicle = await self._vehicles.require_vehicle(db)
-            _check_available(command, vehicle)
+            check_available(command, vehicle)
             if await self.active(db, vehicle) is not None:
                 raise Conflict("Une commande est déjà en cours.", code="command_in_progress")
             row = Command(
@@ -142,6 +144,7 @@ class CommandService:
                 idempotency_key=idempotency_key,
                 type=command.type,
                 params=params,
+                source=source,
             )
             db.add(row)
             self._tasks[row.id] = None
@@ -152,7 +155,7 @@ class CommandService:
                 raise
 
         command_id = row.id
-        task = asyncio.create_task(self._run(command_id, command, provider))
+        task = asyncio.create_task(self._run(command_id, command, provider, source))
         self._tasks[command_id] = task
         task.add_done_callback(lambda _: self._tasks.pop(command_id, None))
         return row
@@ -191,6 +194,14 @@ class CommandService:
         )
         return None if command_id is None else await self.read(db, command_id)
 
+    async def wait(self, command_id: uuid.UUID, seconds: float) -> Command | None:
+        """Attend l'issue d'une commande, au plus `seconds` secondes, puis la relit."""
+        task = self._tasks.get(command_id)
+        if task is not None:
+            await asyncio.wait([task], timeout=seconds)
+        async with self._sessions() as db:
+            return await self.read(db, command_id)
+
     async def shutdown(self) -> None:
         tasks = [task for task in self._tasks.values() if task is not None]
         if tasks:
@@ -201,12 +212,19 @@ class CommandService:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _run(
-        self, command_id: uuid.UUID, command: VehicleCommand, provider: VehicleProvider
+        self,
+        command_id: uuid.UUID,
+        command: VehicleCommand,
+        provider: VehicleProvider,
+        source: CommandSource = CommandSource.APP,
     ) -> None:
         async def accepted() -> None:
             await self._update(
                 command_id, status=CommandStatus.PROCESSING, accepted_at=self._clock()
             )
+
+        async def finish(status: CommandStatus, error: ProviderError | None = None) -> None:
+            await self._finish(command_id, command, status, error, source=source)
 
         sent_at = self._clock()
         try:
@@ -216,21 +234,21 @@ class CommandService:
                 reply = await provider.execute(command, accepted)
             except ProviderError as exc:
                 if not exc.outcome_unknown:
-                    await self._finish(command_id, command, CommandStatus.FAILED, exc)
+                    await finish(CommandStatus.FAILED, exc)
                     return
             else:
                 replied = True
                 if reply.status is not None:
                     await self._vehicles.record_status(reply.status)
                     if matches_expectation(command, reply.status):
-                        await self._finish(command_id, command, CommandStatus.CONFIRMED)
+                        await finish(CommandStatus.CONFIRMED)
                         return
             status = await self._verify(command, provider, sent_at=sent_at, replied=replied)
-            await self._finish(command_id, command, status)
+            await finish(status)
         except Exception:
             logger.exception("command_crashed", extra={"command": command.type})
             try:
-                await self._finish(command_id, command, CommandStatus.UNCONFIRMED)
+                await finish(CommandStatus.UNCONFIRMED)
             except Exception:
                 # Base injoignable : la commande sera close à la prochaine lecture.
                 logger.exception("command_outcome_not_saved", extra={"command": command.type})
@@ -274,6 +292,8 @@ class CommandService:
         command: VehicleCommand,
         status: CommandStatus,
         error: ProviderError | None = None,
+        *,
+        source: CommandSource = CommandSource.APP,
     ) -> None:
         now = self._clock()
         detail = error.message if error else None
@@ -292,7 +312,7 @@ class CommandService:
                     db,
                     vehicle_id=row.vehicle_id,
                     type=EventType.COMMAND_FAILED,
-                    title=f"{_LABELS[command.type]} : {suffix}",
+                    title=f"{_SOURCE_LABELS.get(source, _LABELS[command.type])} : {suffix}",
                     body=detail or "",
                     occurred_at=now,
                     url="/commandes",
@@ -305,7 +325,7 @@ class CommandService:
             await db.commit()
 
 
-def _check_available(command: VehicleCommand, vehicle: Vehicle) -> None:
+def check_available(command: VehicleCommand, vehicle: Vehicle) -> None:
     capability = next((c for c in vehicle.commands if c["type"] == command.type.value), None)
     if capability is None:
         raise CommandUnavailable

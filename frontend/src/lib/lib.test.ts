@@ -6,7 +6,8 @@ import { describeOpenings } from '@/components/vehicle/body-map'
 import { describeHeatedSeats } from '@/components/vehicle/heated-seats'
 import { type Command, type CommandStatus, type Connection, type Dashboard, dropUnknown } from '@/lib/api'
 import { climateEffect } from '@/lib/climate'
-import { commandOutcome, statusTone } from '@/lib/commands'
+import { commandOutcome, sourceNote, statusTone } from '@/lib/commands'
+import { describeDays, describeNextRun, describeThreshold } from '@/lib/schedule'
 import {
   formatAgo,
   formatDay,
@@ -23,6 +24,7 @@ describe('climatisation', () => {
     id: created_at,
     type: 'climate_start',
     params: { mode: 'heat' },
+    source: 'app',
     status: 'confirmed',
     error_code: null,
     detail: null,
@@ -151,6 +153,7 @@ describe('commandes', () => {
     id: '1',
     type: 'lock',
     params: {},
+    source: 'app',
     status,
     error_code: null,
     detail,
@@ -199,5 +202,35 @@ describe('état de la connexion', () => {
     expect(connectionNotice(connection('online'))).toBeNull()
     expect(connectionNotice(connection('syncing'))).toBeNull()
     expect(connectionNotice(connection('error'))).toBe('La synchronisation a échoué.')
+  })
+})
+
+describe('chauffage programmé', () => {
+  it('résume les jours comme on les dit', () => {
+    expect(describeDays([0, 1, 2, 3, 4, 5, 6])).toBe('Tous les jours')
+    expect(describeDays([4, 3, 2, 1, 0])).toBe('En semaine')
+    expect(describeDays([5, 6])).toBe('Le week-end')
+    expect(describeDays([1, 2, 3])).toBe('Du mardi au jeudi')
+    expect(describeDays([0, 2, 4])).toBe('Lun., mer. et ven.')
+    expect(describeDays([6, 0])).toBe('Lun. et dim.')
+    expect(describeDays([2])).toBe('Le mercredi')
+  })
+
+  it('annonce le prochain chauffage', () => {
+    expect(describeNextRun('2026-12-16T19:30:00', now)).toBe("aujourd'hui à 19:30")
+    expect(describeNextRun('2026-12-17T07:40:00', now)).toBe('demain à 07:40')
+    expect(describeNextRun('2026-12-21T07:40:00', now)).toBe('lundi à 07:40')
+  })
+
+  it('écrit le seuil avec un vrai signe moins', () => {
+    expect(describeThreshold(null)).toBeNull()
+    expect(describeThreshold(3)).toBe('sous 3 °C')
+    expect(describeThreshold(-2)).toBe('sous −2 °C')
+  })
+
+  it("ne précise que les commandes lancées hors de l'app", () => {
+    expect(sourceNote('app')).toBeNull()
+    expect(sourceNote('schedule')).toBe('programmé')
+    expect(sourceNote('shortcut')).toBe('par raccourci')
   })
 })

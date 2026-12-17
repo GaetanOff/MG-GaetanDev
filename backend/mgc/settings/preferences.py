@@ -15,6 +15,7 @@ class Preferences(BaseModel):
     notify_vehicle_info: bool = True
     notify_alarm: bool = True
     notify_vehicle_start: bool = True
+    notify_schedule: bool = True
     fan_before_climate: bool = False
     show_hybrid_battery: bool = False
     ask_password: bool = False
@@ -29,6 +30,7 @@ class PreferencesPatch(BaseModel):
     notify_vehicle_info: bool | None = None
     notify_alarm: bool | None = None
     notify_vehicle_start: bool | None = None
+    notify_schedule: bool | None = None
     fan_before_climate: bool | None = None
     show_hybrid_battery: bool | None = None
     ask_password: bool | None = None

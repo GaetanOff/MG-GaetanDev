@@ -11,7 +11,7 @@ export interface Prompt {
   action: string
 }
 
-const GARAGE_WARNING =
+export const GARAGE_WARNING =
   "Le moteur peut démarrer : n'utilisez jamais cette commande dans un garage fermé."
 
 type Seats = Pick<VehicleValues, 'seat_heat_left' | 'seat_heat_right'>

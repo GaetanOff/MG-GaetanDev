@@ -20,16 +20,31 @@ export function SwitchRow({ label, hint, checked, disabled, onChange }: SwitchRo
         </label>
         {hint && <p className="mt-0.5 text-sm text-muted">{hint}</p>}
       </div>
-      <SwitchPrimitive.Root
-        id={id}
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={onChange}
-        className="relative h-7.5 w-12.5 shrink-0 rounded-full bg-line shadow-[inset_0_1px_3px_rgb(0_0_0/0.5)] transition-colors duration-200 after:absolute after:-inset-2.5 data-[state=checked]:bg-accent disabled:opacity-50"
-      >
-        <SwitchPrimitive.Thumb className="block size-6 translate-x-0.75 rounded-full bg-muted shadow-[0_2px_5px_rgb(0_0_0/0.4)] transition-transform duration-200 ease-out-soft data-[state=checked]:translate-x-5.75 data-[state=checked]:bg-bg" />
-      </SwitchPrimitive.Root>
+      <Switch id={id} checked={checked} disabled={disabled} onChange={onChange} />
     </div>
+  )
+}
+
+interface SwitchProps {
+  checked: boolean
+  disabled?: boolean
+  onChange: (checked: boolean) => void
+  id?: string
+  label?: string
+}
+
+export function Switch({ checked, disabled, onChange, id, label }: SwitchProps) {
+  return (
+    <SwitchPrimitive.Root
+      id={id}
+      aria-label={label}
+      checked={checked}
+      disabled={disabled}
+      onCheckedChange={onChange}
+      className="relative h-7.5 w-12.5 shrink-0 rounded-full bg-line shadow-[inset_0_1px_3px_rgb(0_0_0/0.5)] transition-colors duration-200 after:absolute after:-inset-2.5 data-[state=checked]:bg-accent disabled:opacity-50"
+    >
+      <SwitchPrimitive.Thumb className="block size-6 translate-x-0.75 rounded-full bg-muted shadow-[0_2px_5px_rgb(0_0_0/0.4)] transition-transform duration-200 ease-out-soft data-[state=checked]:translate-x-5.75 data-[state=checked]:bg-bg" />
+    </SwitchPrimitive.Root>
   )
 }
 

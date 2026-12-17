@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     stale_after_hours: int = Field(default=48, ge=1)
 
     map_style_url: str = "https://tiles.openfreemap.org/styles/dark"
+    # Prévision de température du chauffage programmé : la MG3 ne mesure pas l'extérieur.
+    weather_url: str = "https://api.open-meteo.com/v1/forecast"
     # Interface compilée. Absente en développement, où Vite la sert.
     static_dir: Path | None = None
 
