@@ -82,6 +82,8 @@ jobs:
         id: scan
         with:
           image: mg-companion:ci
+          # Failles examinées et jugées sans effet ici, chacune avec sa raison.
+          config: .grype.yaml
           # Sans correctif publié, il n'y a rien à faire : seul ce qui se corrige arrête.
           only-fixed: true
           severity-cutoff: high

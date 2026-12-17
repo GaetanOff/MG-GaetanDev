@@ -16,7 +16,7 @@ from mgc.cli import gen_keys
 from mgc.core.config import Settings
 from mgc.core.logging import configure_logging
 from mgc.notifications.models import PushSubscription
-from mgc.notifications.service import Notifier
+from mgc.notifications.service import Notifier, is_allowed_push_endpoint
 
 
 def b64(raw: bytes) -> str:
@@ -124,3 +124,24 @@ def test_expired_subscription_is_reported(push_service: PushService, notifier: N
         endpoint=push_service.url, p256dh=b64(public), auth=b64(b"0" * 16)
     )
     assert notifier._send(subscription, "x") == 410
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "allowed"),
+    [
+        ("https://fcm.googleapis.com/fcm/send/abc", True),
+        ("https://web.push.apple.com/QGx", True),
+        ("https://wns2-par02p.notify.windows.com/w/?token=x", True),
+        ("http://fcm.googleapis.com/fcm/send/abc", False),
+        ("https://fcm.googleapis.com:8443/fcm/send/abc", False),
+        ("https://evil.example/fcm.googleapis.com", False),
+        ("https://fcm.googleapis.com.evil.example/x", False),
+        ("https://user@fcm.googleapis.com/x", False),
+        # Octet nul ou encodé : getaddrinfo de Python 3.15.3 lirait un autre nom (CVE-2026-116566).
+        ("https://evil.example\x00.push.apple.com/x", False),
+        ("https://evil.example%00.push.apple.com/x", False),
+        ("https://evil.example\\.push.apple.com/x", False),
+    ],
+)
+def test_only_push_services_are_called(endpoint: str, allowed: bool) -> None:
+    assert is_allowed_push_endpoint(endpoint) is allowed

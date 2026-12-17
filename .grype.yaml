@@ -1,0 +1,33 @@
+# Failles de Python 3.15.3 relevées dans l'image Docker, examinées une à une le 17 décembre 2026.
+# Aucune n'a de correctif publié pour Python 3.15 (Grype n'indique que 3.16, pas encore sortie), et
+# aucune ne touche le code de l'application. Chaque règle ne vise que la version 3.15.3 : dès que
+# l'image change de version, Grype réévalue tout, et une faille encore présente réapparaît.
+ignore:
+  - vulnerability: CVE-2026-116566
+    package: { name: python, version: 3.15.3 }
+    reason: >-
+      socket.getaddrinfo accepte un octet nul dans le nom d'hôte. Les seules adresses venues de
+      l'extérieur sont celles des notifications, et is_allowed_push_endpoint n'y admet que lettres,
+      chiffres, points et tirets (testé dans tests/test_push.py).
+  - vulnerability: CVE-2026-115559
+    package: { name: python, version: 3.15.3 }
+    reason: imaplib (STARTTLS), jamais utilisé.
+  - vulnerability: CVE-2026-16052
+    package: { name: python, version: 3.15.3 }
+    reason: >-
+      Point-virgule non échappé dans http.cookies. Le seul cookie posé est le jeton de session,
+      généré par secrets.token_urlsafe : il n'en contient jamais.
+  - vulnerability: CVE-2026-103995
+    package: { name: python, version: 3.15.3 }
+    reason: >-
+      Lecture trop tolérante des tailles dans http.client. Seul l'envoi de notifications passe par
+      lui, vers les serveurs d'Apple, Google, Mozilla et Microsoft, et les redirections sont refusées.
+  - vulnerability: CVE-2026-115791
+    package: { name: python, version: 3.15.3 }
+    reason: Outils en ligne de commande gzip, tarfile et zipfile, jamais lancés.
+  - vulnerability: CVE-2026-19552
+    package: { name: python, version: 3.15.3 }
+    reason: ssl.get_server_certificate, jamais utilisé.
+  - vulnerability: CVE-2026-107784
+    package: { name: python, version: 3.15.3 }
+    reason: Extraction tarfile sous Windows seulement. L'image tourne sous Linux et n'extrait rien.
