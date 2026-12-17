@@ -4,9 +4,10 @@
 `saic-python-client-ng` 0.16.2 (Python), de `saic-python-mqtt-gateway`, et sur des retours de
 propriétaires de MG3 Hybrid+.
 
-**Rien de ce document n'a été vérifié sur votre voiture.** Aucun appel n'a été fait vers les serveurs
-MG pendant le développement. La commande `mgc saic-probe` (voir la fin de ce document) sert à faire
-cette vérification, en lecture seule, avec votre compte.
+**Depuis, l'application a été essayée sur une vraie MG3 Hybrid+, en décembre 2026 : tout fonctionne.**
+Cette étude explique sur quoi elle repose. Les niveaux de preuve ci-dessous sont ceux de l'étude, avant
+cet essai. Sur une autre voiture, la commande `mgc saic-probe` (voir la fin de ce document) montre ce
+qu'elle transmet, en lecture seule.
 
 ## Conclusion
 

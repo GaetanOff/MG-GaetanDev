@@ -24,10 +24,10 @@ La démo s'ouvre sur `http://localhost:8080`. Pour votre voiture et votre revers
 
 ## À savoir avant de s'y fier
 
-**L'intégration MG n'a pas encore été essayée sur une vraie voiture.** Elle s'appuie sur un client
-communautaire maintenu et sur des relevés publics de MG3 Hybrid+, et elle est testée contre une
-passerelle simulée qui applique le même protocole. La commande `mgc saic-probe` montre ce que votre
-voiture transmet réellement, sans rien lui envoyer.
+**L'intégration MG a été essayée sur une vraie MG3 Hybrid+**, en décembre 2026 : tout fonctionne. Elle
+s'appuie sur un client communautaire maintenu, et ses tests rejouent le protocole de MG avec une passerelle
+simulée. Sur une autre voiture, la commande `mgc saic-probe` montre ce qu'elle transmet, sans rien lui
+envoyer.
 
 - L'API n'est pas officielle : MG peut la changer ou la fermer.
 - MG n'accepte qu'une session par compte. L'application officielle et celle-ci se déconnectent l'une
