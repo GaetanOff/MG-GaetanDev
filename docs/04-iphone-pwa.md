@@ -19,6 +19,10 @@ Elles demandent, dans cet ordre :
 
 Le bouton **Envoyer un test** vérifie toute la chaîne.
 
+La **pastille de l'icône** compte les notifications non lues. Chaque notification la met à jour, même
+application fermée, et elle disparaît quand vous les lisez dans l'application. Comme les notifications,
+elle demande l'application installée et autorisée.
+
 ### Limites de Safari
 
 - Aucune notification n'est possible depuis un onglet Safari.

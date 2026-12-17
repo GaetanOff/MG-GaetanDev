@@ -18,13 +18,19 @@ self.addEventListener('message', (event) => {
 self.addEventListener('push', (event) => {
   const payload = readPushPayload(event.data?.text())
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      tag: payload.tag,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/badge-96.png',
-      data: { url: payload.url },
-    }),
+    Promise.all([
+      self.registration.showNotification(payload.title, {
+        body: payload.body,
+        tag: payload.tag,
+        icon: '/icons/icon-192.png',
+        badge: '/icons/badge-96.png',
+        data: { url: payload.url },
+      }),
+      // Pastille de l'icône : iOS l'accepte pour une application installée et autorisée.
+      payload.badge !== undefined && 'setAppBadge' in self.navigator
+        ? self.navigator.setAppBadge(payload.badge).catch(() => undefined)
+        : undefined,
+    ]),
   )
 })
 

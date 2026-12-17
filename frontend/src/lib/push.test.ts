@@ -48,4 +48,13 @@ describe('contenu d’une notification', () => {
       tag: 't',
     })
   })
+
+  it('ne garde de la pastille qu’un nombre entier positif', () => {
+    const base = '"title":"A","body":"B","url":"/","tag":"t"'
+    expect(readPushPayload(`{${base},"badge":3}`).badge).toBe(3)
+    expect(readPushPayload(`{${base},"badge":0}`).badge).toBe(0)
+    for (const wrong of ['-1', '1.5', '"3"', 'null']) {
+      expect(readPushPayload(`{${base},"badge":${wrong}}`)).not.toHaveProperty('badge')
+    }
+  })
 })

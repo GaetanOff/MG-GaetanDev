@@ -8,7 +8,8 @@ iPhone et hébergée chez vous.
 - Chauffage programmé, au besoin seulement quand la météo prévoit du froid
 - Siri et l'app Raccourcis : « Dis Siri, verrouille la voiture », avec une clé limitée aux actions choisies
 - Statistiques, trajets et consommation estimée, déduits de vos propres relevés
-- Alertes et démarrages signalés par MG, oubli de verrouillage, notifications sur le téléphone
+- Alertes et démarrages signalés par MG, oubli de verrouillage, notifications sur le téléphone, avec
+  le nombre de non lues sur l'icône
 - Dernière position connue et journal
 - Validation en deux étapes, avec Microsoft Authenticator, Google Authenticator, Bitwarden ou une
   autre application d'authentification

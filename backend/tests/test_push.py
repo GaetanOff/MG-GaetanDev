@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import json
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -11,12 +13,16 @@ import http_ece
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from sqlalchemy import text
 
 from mgc.cli import gen_keys
 from mgc.core.config import Settings
+from mgc.core.db import utcnow
 from mgc.core.logging import configure_logging
-from mgc.notifications.models import PushSubscription
+from mgc.notifications.models import EventType, PushSubscription
 from mgc.notifications.service import Notifier, is_allowed_push_endpoint
+from tests.conftest import running_app
+from tests.test_api import send, services_of
 
 
 def b64(raw: bytes) -> str:
@@ -145,3 +151,53 @@ def test_expired_subscription_is_reported(push_service: PushService, notifier: N
 )
 def test_only_push_services_are_called(endpoint: str, allowed: bool) -> None:
     assert is_allowed_push_endpoint(endpoint) is allowed
+
+
+async def test_each_push_carries_the_unread_count(
+    demo_settings: Settings, notifier: Notifier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La pastille de l'icône compte les notifications non lues, la nouvelle comprise."""
+    keys = notifier._settings
+    settings = demo_settings.model_copy(
+        update={
+            "vapid_public_key": keys.vapid_public_key,
+            "vapid_private_key": keys.vapid_private_key,
+            "vapid_subject": keys.vapid_subject,
+        }
+    )
+    async with running_app(settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        await send(client, "POST", "/api/notifications/read")
+        services = services_of(client)
+        sent: list[dict[str, object]] = []
+        monkeypatch.setattr(
+            services.notifier,
+            "_send",
+            lambda _s, payload, _u=False: sent.append(json.loads(payload)) or 201,
+        )
+        async with services.sessions() as db:
+            user_id = await db.scalar(text("SELECT id FROM users"))
+            endpoint = "https://web.push.apple.com/pastille"
+            db.add(PushSubscription(user_id=user_id, endpoint=endpoint, p256dh="a", auth="b"))
+            await db.commit()
+
+        async def alert() -> None:
+            vehicle = services.vehicles.vehicle_id
+            assert vehicle is not None
+            async with services.sessions() as db:
+                await services.notifier.notify(
+                    db,
+                    vehicle_id=vehicle,
+                    type=EventType.VEHICLE_INFO,
+                    title="Carburant bas",
+                    body="Il reste 9 %.",
+                    occurred_at=utcnow(),
+                )
+                await db.commit()
+            await asyncio.gather(*services.notifier._tasks)
+
+        await alert()
+        await alert()
+        await send(client, "POST", "/api/notifications/read")
+        await alert()
+        assert [payload["badge"] for payload in sent] == [1, 2, 1]
