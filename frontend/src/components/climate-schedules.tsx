@@ -251,7 +251,7 @@ function ScheduleForm({ schedule, onDone }: FormProps) {
           </div>
         )}
       </div>
-      <div className="grid gap-2.5 lg:grid-cols-2">
+      <div className={clsx('grid gap-2.5', schedule && 'lg:grid-cols-2')}>
         <Button type="submit" variant="primary" pending={save.isPending} disabled={days.length === 0}>
           {schedule ? 'Enregistrer' : 'Programmer'}
         </Button>
