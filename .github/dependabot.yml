@@ -1,12 +1,16 @@
-# Les images et bibliothèques sont épinglées : Dependabot propose leurs mises à jour chaque semaine.
+# Les images, bibliothèques et actions sont épinglées : Dependabot propose leurs mises à jour chaque
+# semaine. Une version a 7 jours pour être retirée si elle est piégée ; les correctifs de sécurité,
+# eux, arrivent sans attendre.
 version: 2
 updates:
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     ignore:
       # Changer de version majeure de PostgreSQL demande une migration des données.
       - dependency-name: postgres
@@ -14,8 +18,15 @@ updates:
   - package-ecosystem: uv
     directory: /backend
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups: { python: { patterns: ['*'] } }
   - package-ecosystem: npm
     directory: /frontend
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups: { npm: { patterns: ['*'] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { actions: { patterns: ['*'] } }

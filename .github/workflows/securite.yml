@@ -1,0 +1,111 @@
+name: Sécurité
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Une faille peut être publiée sans que le code change : contrôle chaque lundi matin.
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: securite-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Le code est analysé par CodeQL, réglé dans l'onglet Security du dépôt (« Default setup ») : GitHub
+# refuse une seconde analyse CodeQL lancée d'ici.
+jobs:
+  dependances:
+    name: Bibliothèques vulnérables
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: '3.13'
+          enable-cache: false
+      - name: Interface, ce qui est livré
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=low
+      - name: Interface, outils de construction
+        # Jamais envoyés au navigateur : seules les failles graves arrêtent.
+        if: ${{ !cancelled() }}
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: Serveur
+        if: ${{ !cancelled() }}
+        working-directory: backend
+        run: |
+          uv export --frozen --no-dev --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt" > /dev/null
+          uvx pip-audit@2.10.1 --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+
+  nouvelles-dependances:
+    name: Dépendances ajoutées
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+
+  image:
+    name: Image Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag mg-companion:ci .
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        id: scan
+        with:
+          image: mg-companion:ci
+          # Sans correctif publié, il n'y a rien à faire : seul ce qui se corrige arrête.
+          only-fixed: true
+          severity-cutoff: high
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        # Une proposition venue d'un autre dépôt n'a pas le droit d'écrire ici.
+        if: ${{ !cancelled() && steps.scan.outputs.sarif && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}
+          category: image
+
+  workflows:
+    name: Workflows GitHub
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: '3.13'
+          enable-cache: false
+      - run: uvx zizmor@1.33.1 .github
+        env:
+          GH_TOKEN: ${{ github.token }}

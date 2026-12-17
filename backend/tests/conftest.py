@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 import pytest
+import tenacity
 from alembic import command as alembic
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
@@ -16,6 +17,7 @@ from mgc.core.config import AppMode, Settings
 from mgc.core.crypto import generate_master_key
 from mgc.core.db import build_engine
 from mgc.main import create_app
+from mgc.providers.demo.provider import DemoVehicleProvider
 from tests.fake_gateway import FakeGateway
 
 TEST_SERVER = os.environ.get(
@@ -62,6 +64,18 @@ async def running_app(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
         async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as client:
             client.app = app  # type: ignore[attr-defined]
             yield client
+
+
+@pytest.fixture(autouse=True)
+def _no_real_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Les pauses ménagent la vraie voiture et les serveurs MG. Ici, tout est simulé.
+
+    Le client SAIC attend 1 à 3 s avant de redemander une réponse, et la démo imite ce délai.
+    """
+    wait_fixed = tenacity.wait_fixed
+    monkeypatch.setattr(tenacity, "wait_fixed", lambda wait: wait_fixed(min(wait, 0.01)))
+    defaults = DemoVehicleProvider.__init__.__kwdefaults__
+    monkeypatch.setitem(defaults, "latency_seconds", 0.4)
 
 
 @pytest.fixture
