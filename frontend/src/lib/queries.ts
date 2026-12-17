@@ -232,6 +232,33 @@ export function useMarkNotificationsRead() {
   })
 }
 
+type NotificationList = { unread: number; items: Notification[] }
+
+/** Retire une notification, ou toutes sans identifiant. Elle reste dans l'historique. */
+export function useDismissNotification() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id?: number) => del<void>(id === undefined ? '/notifications' : `/notifications/${id}`),
+    // Retirée tout de suite de la liste : attendre le serveur ferait sauter l'affichage.
+    onMutate: async (id) => {
+      await client.cancelQueries({ queryKey: keys.notifications })
+      const previous = client.getQueryData<NotificationList>(keys.notifications)
+      if (previous) {
+        const gone = previous.items.filter((item) => id === undefined || item.id === id)
+        client.setQueryData<NotificationList>(keys.notifications, {
+          unread: previous.unread - gone.filter((item) => !item.read_at).length,
+          items: previous.items.filter((item) => !gone.includes(item)),
+        })
+      }
+      return { previous }
+    },
+    onError: (_error, _id, context) => {
+      if (context?.previous) client.setQueryData(keys.notifications, context.previous)
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: keys.notifications }),
+  })
+}
+
 export const useAppConfig = () =>
   useQuery({
     queryKey: ['app-config'],

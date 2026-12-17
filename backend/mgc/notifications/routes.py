@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import ColumnElement, delete, func, select, update
 
 from mgc.auth.deps import CurrentAuth, CurrentUser, require_user
 from mgc.core.db import Db, utcnow
@@ -79,6 +79,24 @@ async def mark_all_read(db: Db) -> None:
     await db.commit()
 
 
+async def _dismiss(services: AppServices, db: Db, *where: ColumnElement[bool]) -> None:
+    """Retire des notifications. L'événement reste dans l'historique."""
+    vehicle = await services.vehicles.find_vehicle(db)
+    if vehicle is None:
+        return
+    await db.execute(
+        update(Event)
+        .where(Event.vehicle_id == vehicle.id, Event.notified, *where)
+        .values(notified=False, read_at=func.coalesce(Event.read_at, utcnow()))
+    )
+    await db.commit()
+
+
+@router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+async def dismiss_all(services: AppServices, db: Db) -> None:
+    await _dismiss(services, db)
+
+
 @router.post("/push", status_code=status.HTTP_204_NO_CONTENT)
 async def subscribe(
     body: PushSubscriptionIn, auth: CurrentAuth, services: AppServices, db: Db
@@ -119,3 +137,9 @@ async def send_test(user: CurrentUser, services: AppServices) -> PushTestOut:
         title="MG Companion", body="Les notifications fonctionnent.", url="/", tag="test"
     )
     return PushTestOut(delivered=delivered)
+
+
+# Après les routes /push, que ce chemin variable capturerait sinon.
+@router.delete("/{notification_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def dismiss_one(notification_id: int, services: AppServices, db: Db) -> None:
+    await _dismiss(services, db, Event.id == notification_id)

@@ -169,6 +169,23 @@ test('une alerte de la voiture arrive dans les notifications et l’historique',
   await expect(page.getByText('Alerte de la voiture').first()).toBeVisible()
 })
 
+test('une notification supprimée quitte la liste mais reste dans l’historique', async ({ page }) => {
+  await page.goto('/reglages')
+  await page.getByRole('radio', { name: 'Alerte de la voiture' }).click()
+  await page.getByRole('button', { name: /Notifications/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Notifications' })
+  const remove = dialog.getByRole('button', { name: /Supprimer « Alerte de la voiture/ })
+  const before = await remove.count()
+  await remove.first().click()
+  await expect(remove).toHaveCount(before - 1)
+  await dialog.getByRole('button', { name: 'Tout effacer' }).click()
+  await expect(dialog.getByText('Rien à signaler.', { exact: false })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.goto('/historique')
+  await page.getByRole('radio', { name: 'Alertes' }).click()
+  await expect(page.getByText('Alerte de la voiture').first()).toBeVisible()
+})
+
 test('glisser vers le bas ferme la feuille, un petit geste la laisse en place', async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 700 })
   await page.goto('/')

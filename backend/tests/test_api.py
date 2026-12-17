@@ -236,6 +236,22 @@ async def test_demo_scenarios(demo_settings: Settings) -> None:
         assert notifications["items"][0]["type"] == "command_failed"
 
 
+async def test_dismissed_notifications_stay_in_history(demo_settings: Settings) -> None:
+    async with running_app(demo_settings) as client:
+        await send(client, "POST", "/api/auth/demo")
+        await send(client, "PUT", "/api/demo/scenario", {"scenario": "alarm"})
+        items = (await client.get("/api/notifications")).json()["items"]
+        assert len(items) >= 2
+        first, *rest = items
+        await send(client, "DELETE", f"/api/notifications/{first['id']}")
+        remaining = (await client.get("/api/notifications")).json()
+        assert [i["id"] for i in remaining["items"]] == [i["id"] for i in rest]
+        await send(client, "DELETE", "/api/notifications")
+        assert (await client.get("/api/notifications")).json() == {"unread": 0, "items": []}
+        journal = (await client.get("/api/history?kind=event")).json()
+        assert f"event-{first['id']}" in [e["id"] for e in journal]
+
+
 async def test_same_key_sends_once_and_parallel_is_refused(demo_settings: Settings) -> None:
     async with running_app(demo_settings) as client:
         await send(client, "POST", "/api/auth/demo")
