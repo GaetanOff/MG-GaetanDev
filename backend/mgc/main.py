@@ -25,6 +25,8 @@ from mgc.schedules.routes import router as schedules_router
 from mgc.services import AppServices, Services
 from mgc.settings.routes import router as settings_router
 from mgc.settings.routes import saic_router
+from mgc.shortcuts.routes import manage_router as shortcut_keys_router
+from mgc.shortcuts.routes import router as shortcuts_router
 from mgc.vehicle.routes import router as vehicle_router
 
 
@@ -91,5 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     else:
         app.include_router(saic_router)
         app.include_router(totp_router)
+        app.include_router(shortcut_keys_router)
+        app.include_router(shortcuts_router)
     install_web(app, settings)
     return app

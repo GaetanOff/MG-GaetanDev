@@ -18,6 +18,7 @@ from mgc.core.config import Settings
 from mgc.core.crypto import sha256_hex
 from mgc.core.errors import AppError, TooManyRequests
 from mgc.notifications.models import PushSubscription
+from mgc.shortcuts.models import ShortcutKey
 
 MIN_PASSWORD_LENGTH = 12
 _TOUCH_INTERVAL = timedelta(minutes=10)
@@ -203,9 +204,13 @@ async def check_password(user: User, password: str) -> None:
 async def change_password(
     db: AsyncSession, user: User, session: UserSession, current: str, new: str
 ) -> None:
-    """Change le mot de passe et ferme toutes les autres sessions."""
+    """Change le mot de passe, ferme les autres sessions et retire les clés de raccourci.
+
+    Un mot de passe volé a pu servir à créer une clé : elle tombe avec lui.
+    """
     await check_password(user, current)
     user.password_hash = await _compute(hash_password, new)
+    await db.execute(delete(ShortcutKey).where(ShortcutKey.user_id == user.id))
     await close_other_sessions(db, session)
 
 

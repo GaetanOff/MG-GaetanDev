@@ -75,6 +75,9 @@ class Services:
         # Plafond tous réseaux confondus, contre une attaque répartie.
         self.login_limiter_total = SlidingWindowLimiter(100, 300)
         self.command_limiter = SlidingWindowLimiter(10, 60)
+        # Raccourcis Siri : par clé, et clés refusées par réseau.
+        self.shortcut_limiter = SlidingWindowLimiter(30, 300)
+        self.shortcut_failures = SlidingWindowLimiter(20, 300)
         self.account_limiter = SlidingWindowLimiter(4, 600)
         self.login_challenges = LoginChallenges()
         self._lock_connection: AsyncConnection | None = None

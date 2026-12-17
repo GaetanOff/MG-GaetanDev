@@ -205,6 +205,23 @@ export interface ClimateSchedule {
 
 export type ScheduleInput = Pick<ClimateSchedule, 'start_time' | 'weekdays' | 'below_c' | 'enabled'>
 
+export type ShortcutAction = 'read' | 'lock' | 'climate' | 'find_car' | 'unlock'
+
+/** Clé d'un raccourci Siri. Le serveur n'en garde que l'empreinte. */
+export interface ShortcutKey {
+  id: string
+  name: string
+  actions: ShortcutAction[]
+  created_at: string
+  last_used_at: string | null
+}
+
+/** Seule réponse qui contient la clé elle-même : elle n'est plus jamais renvoyée. */
+export interface CreatedShortcutKey {
+  key: ShortcutKey
+  token: string
+}
+
 /** Alertes activées chez MG. null : type absent sur cette voiture. */
 export interface AlarmSwitches {
   start: boolean | null

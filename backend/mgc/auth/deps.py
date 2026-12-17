@@ -12,7 +12,7 @@ from mgc.auth.models import User, UserSession
 from mgc.auth.service import resolve_session
 from mgc.core.config import Settings
 from mgc.core.db import Db, utcnow
-from mgc.core.errors import AppError, Forbidden, Unauthorized
+from mgc.core.errors import SHORTCUTS_PREFIX, AppError, Forbidden, Unauthorized
 
 CSRF_HEADER = "x-mgc-request"
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -49,7 +49,13 @@ class CsrfMiddleware(BaseHTTPMiddleware):
     """Refuse toute écriture qui ne vient pas de l'application elle-même."""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        if request.method not in _SAFE_METHODS and not self._is_same_origin(request):
+        # Les raccourcis s'authentifient par l'en-tête Authorization, jamais par cookie : un autre
+        # site ne peut pas ajouter cet en-tête sans l'accord du serveur, qu'il n'a pas.
+        if (
+            request.method not in _SAFE_METHODS
+            and not request.url.path.startswith(SHORTCUTS_PREFIX)
+            and not self._is_same_origin(request)
+        ):
             error = Forbidden()
             return JSONResponse(
                 {"error": {"code": error.code, "message": error.message}},

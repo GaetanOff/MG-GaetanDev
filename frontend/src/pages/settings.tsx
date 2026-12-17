@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 import { toast } from 'sonner'
+import { Shortcuts } from '@/components/shortcuts'
 import { TwoFactor } from '@/components/two-factor'
 import { Button } from '@/components/ui/button'
 import { Field, SwitchRow } from '@/components/ui/controls'
@@ -494,6 +495,7 @@ function AccountSection({ user }: { user: User }) {
       {user.mode === 'live' && <TwoFactor />}
       {user.mode === 'live' && <AskPassword />}
       {user.mode === 'live' && <Devices />}
+      {user.mode === 'live' && <Shortcuts />}
       <Sheet open={changing} onOpenChange={setChanging} title="Changer le mot de passe">
         <PasswordForm onDone={() => setChanging(false)} />
       </Sheet>
@@ -573,7 +575,7 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
         current_password: form.get('current'),
         new_password: form.get('next'),
       })
-      toast.success('Mot de passe changé. Vos autres appareils sont déconnectés.')
+      toast.success('Mot de passe changé. Vos autres appareils et vos clés de raccourci sont retirés.')
       onDone()
     } catch (cause) {
       setError(message(cause))

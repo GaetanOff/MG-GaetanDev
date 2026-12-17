@@ -12,6 +12,7 @@ import {
   type AppConfig,
   type ClimateSchedule,
   type Command,
+  type CreatedShortcutKey,
   type CommandParams,
   type CommandType,
   type Dashboard,
@@ -22,6 +23,8 @@ import {
   type Preferences,
   type SaicAccount,
   type ScheduleInput,
+  type ShortcutAction,
+  type ShortcutKey,
   type Stats,
   type StatsRange,
   type TotpStatus,
@@ -76,6 +79,7 @@ export const keys = {
   sessions: ['sessions'] as const,
   totp: ['totp'] as const,
   schedules: ['schedules'] as const,
+  shortcutKeys: ['shortcut-keys'] as const,
 }
 
 export function useUser() {
@@ -364,6 +368,29 @@ export function useDeleteSchedule() {
   return useMutation({
     mutationFn: (id: number) => del<void>(`/schedules/${id}`),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.schedules }),
+  })
+}
+
+export const useShortcutKeys = () =>
+  useQuery({
+    queryKey: keys.shortcutKeys,
+    queryFn: () => get<ShortcutKey[]>('/settings/shortcuts'),
+  })
+
+export function useCreateShortcutKey() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { name: string; actions: ShortcutAction[]; password: string }) =>
+      post<CreatedShortcutKey>('/settings/shortcuts', body),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.shortcutKeys }),
+  })
+}
+
+export function useRevokeShortcutKey() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => del<void>(`/settings/shortcuts/${id}`),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.shortcutKeys }),
   })
 }
 

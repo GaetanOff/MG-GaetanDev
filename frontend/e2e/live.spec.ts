@@ -97,6 +97,34 @@ test('le mot de passe peut protéger le déverrouillage', async ({ page }) => {
   await lifted
 })
 
+test('une clé de raccourci se montre une fois, répond à Siri, puis se retire', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Adresse e-mail').fill('proprietaire@example.com')
+  await page.getByLabel('Mot de passe').fill('un-mot-de-passe-solide')
+  await page.getByRole('button', { name: 'Se connecter' }).click()
+  await expect(page.getByRole('heading', { name: 'MG3 Hybrid+' })).toBeVisible()
+  await page.getByRole('link', { name: 'Réglages' }).first().click()
+  await page.getByRole('button', { name: 'Créer une clé' }).click()
+  const form = page.getByRole('dialog', { name: 'Nouvelle clé de raccourci' })
+  await expect(form.getByRole('switch', { name: 'Déverrouiller' })).not.toBeChecked()
+  await form.getByLabel('Mot de passe de MG Companion').fill('un-mot-de-passe-solide')
+  await form.getByRole('button', { name: 'Créer la clé' }).click()
+
+  const details = page.getByRole('dialog', { name: 'Votre clé' })
+  const header = (await details.getByText(/^Bearer mgc_/).textContent()) ?? ''
+  await expect(details.getByText(/\/api\/shortcuts\/commands\/lock$/)).toBeVisible()
+  await expect(details.getByText(/commands\/unlock$/)).toHaveCount(0)
+  // Ce qu'enverrait l'app Raccourcis : la clé seule.
+  const spoken = await page.request.get('/api/shortcuts/status', { headers: { Authorization: header } })
+  expect(await spoken.text()).toContain('Carburant : 76 %')
+  await details.getByRole('button', { name: 'Terminé' }).click()
+
+  await page.getByRole('button', { name: 'Retirer la clé iPhone' }).click()
+  await expect(page.getByText('Clé retirée.')).toBeVisible()
+  const revoked = await page.request.get('/api/shortcuts/status', { headers: { Authorization: header } })
+  expect(revoked.status()).toBe(401)
+})
+
 test('une fois le compte MG retiré, l’ancien état est signalé et rien n’est commandable', async ({
   page,
 }) => {
