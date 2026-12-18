@@ -103,6 +103,13 @@ def test_short_trip_has_no_consumption() -> None:
     assert trip_consumption(make_trip(12, 60, 58), TANK) is None
 
 
+def test_trip_too_short_for_the_gauge_has_no_consumption() -> None:
+    # 4 % sur 6 km donnerait 24 L/100 km ± 6 : un cran de jauge écrase le trajet.
+    assert trip_consumption(make_trip(6, 60, 56), TANK) is None
+    # 3 % sur 44 km reste lisible : ± 0,9.
+    assert trip_consumption(make_trip(44, 60, 57), TANK) is not None
+
+
 def point(hours: float, km: float, fuel: int) -> FuelPoint:
     return FuelPoint(at=START + timedelta(hours=hours), odometer_km=km, fuel_pct=fuel)
 

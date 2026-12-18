@@ -104,7 +104,9 @@ L'API ne fournit ni trajets ni consommation. Tout est **dérivé** de relevés r
   possible est enregistré ;
 - un plein est une hausse de la jauge d'au moins 5 points ;
 - la consommation vient de la baisse de la jauge, au pas de 1 % (0,36 L pour 36 L). L'incertitude est
-  calculée et affichée. Sous 3 points d'écart, aucune valeur n'est donnée.
+  calculée et affichée. Sous 3 points d'écart, aucune valeur n'est donnée. Pour un trajet, il n'y en a
+  pas non plus si l'incertitude dépasse 1,5 L/100 km (moins de 24 km environ) : un cran de jauge y
+  pèserait plus que le trajet lui-même.
 
 L'historique commence à la première synchronisation. Rien n'est reconstitué avant.
 

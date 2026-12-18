@@ -18,6 +18,9 @@ from mgc.history.trips import REFUEL_STEP_PCT
 # La jauge est au pas de 1 %. Entre deux lectures arrondies, l'erreur atteint 1 point.
 GAUGE_ERROR_PCT = 1.0
 MIN_USED_PCT = 3
+# Incertitude maximale d'un trajet, en L/100 km. Sur 6 km, 1 % de 36 L fait déjà 6 L/100 km :
+# la baisse de jauge se répartit mal entre trajets courts et proches, la valeur n'aurait aucun sens.
+MAX_TRIP_MARGIN = 1.5
 
 
 class Consumption(BaseModel):
@@ -45,7 +48,10 @@ def _estimate(
 def trip_consumption(trip: Trip, tank_l: float) -> Consumption | None:
     if trip.refuelled or trip.fuel_start_pct is None or trip.fuel_end_pct is None:
         return None
-    return _estimate(trip.fuel_start_pct - trip.fuel_end_pct, 1, trip.distance_km, tank_l)
+    result = _estimate(trip.fuel_start_pct - trip.fuel_end_pct, 1, trip.distance_km, tank_l)
+    if result is None or result.margin > MAX_TRIP_MARGIN:
+        return None
+    return result
 
 
 @dataclass(frozen=True)
