@@ -94,6 +94,7 @@ export function Shortcuts() {
         open={open}
         onOpenChange={close}
         title={created ? 'Votre clé' : 'Nouvelle clé de raccourci'}
+        locked={created !== null}
       >
         {created ? (
           <KeyDetails created={created} onDone={() => close(false)} />

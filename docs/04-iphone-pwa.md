@@ -88,3 +88,11 @@ affichage, commandes, accessibilité. Les marges de l'encoche ont été simulée
 
 Non testé sur un véritable iPhone : l'installation, la réception des notifications et le comportement
 au retour d'arrière-plan.
+
+### Barre de navigation décalée
+
+iOS place parfois mal les éléments fixes d'une application installée, après la fermeture du clavier
+([WebKit 297779](https://bugs.webkit.org/show_bug.cgi?id=297779)) ou au retour dans l'application
+([WebKit 313800](https://bugs.webkit.org/show_bug.cgi?id=313800)). `frontend/src/lib/viewport.ts` recale
+la barre, l'en-tête et les feuilles. La correction est testée en simulant ces décalages, pas sur un
+véritable iPhone. Si la barre reste mal placée, fermer puis rouvrir l'application la remet en général en place.

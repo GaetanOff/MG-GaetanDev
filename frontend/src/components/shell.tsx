@@ -9,6 +9,7 @@ import { NotificationsButton } from '@/components/notifications'
 import { IconButton } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/states'
 import type { User } from '@/lib/api'
+import { useCommandCenter } from '@/lib/command-center'
 import { formatAgo } from '@/lib/format'
 import { useServerLink } from '@/lib/freshness'
 import { useDashboard, useRefreshVehicle } from '@/lib/queries'
@@ -43,6 +44,7 @@ const NAV = [
 
 export function Shell({ user }: { user: User }) {
   const { lost, receivedAt } = useServerLink()
+  const { command, sending } = useCommandCenter()
   return (
     <div className="min-h-dvh lg:pl-60">
       <a
@@ -68,7 +70,13 @@ export function Shell({ user }: { user: User }) {
       <main
         id="contenu"
         tabIndex={-1}
-        className="page-x mx-auto max-w-[80rem] outline-none pb-[calc(var(--nav-height)+var(--nav-bottom)+2rem)] lg:px-12 lg:pb-16"
+        className={clsx(
+          'page-x mx-auto max-w-[80rem] outline-none lg:px-12 lg:pb-16',
+          // Le suivi de commande couvre le bas de la page : elle s'allonge d'autant.
+          command || sending
+            ? 'pb-[calc(var(--nav-height)+var(--nav-bottom)+10rem)]'
+            : 'pb-[calc(var(--nav-height)+var(--nav-bottom)+2rem)]',
+        )}
       >
         <Suspense fallback={<Skeleton className="mt-10 h-64" />}>
           <Outlet />
@@ -89,7 +97,7 @@ function Header() {
   const canRefresh = data && data.connection.status !== 'not_configured'
 
   return (
-    <header className="sticky top-0 z-20 bg-bg/80 pt-[var(--safe-top)] backdrop-blur-xl">
+    <header className="sticky top-(--bar-top) z-20 bg-bg/80 pt-[var(--safe-top)] backdrop-blur-xl">
       <div className="page-x mx-auto flex h-14 max-w-[80rem] items-center justify-between gap-3 lg:h-16 lg:px-12">
         {data ? <ConnectionStatus connection={data.connection} lost={lost} /> : <span />}
         <div className="-mr-2.5 flex">
@@ -130,7 +138,7 @@ function BottomNav() {
   return (
     <nav
       aria-label="Navigation principale"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-20 bg-linear-to-t from-bg to-transparent px-3 pb-[var(--nav-bottom)] lg:hidden"
+      className="pointer-events-none fixed inset-x-0 bottom-(--bar-bottom) z-20 bg-linear-to-t from-bg to-transparent px-3 pb-[var(--nav-bottom)] lg:hidden"
     >
       <div className="floating pointer-events-auto relative mx-auto h-[var(--nav-height)] max-w-lg rounded-[1.375rem] p-1.5">
         {current >= 0 && (

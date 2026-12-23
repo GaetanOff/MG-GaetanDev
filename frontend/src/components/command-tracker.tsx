@@ -29,7 +29,7 @@ export function CommandTracker() {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--nav-height)+var(--nav-bottom))] z-30 px-3 pb-3 lg:inset-x-auto lg:right-6 lg:bottom-3 lg:w-96 lg:px-0"
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--nav-height)+var(--nav-bottom)+var(--bar-bottom))] z-30 pr-[max(0.75rem,var(--safe-right))] pb-3 pl-[max(0.75rem,var(--safe-left))] lg:inset-x-auto lg:right-6 lg:bottom-3 lg:w-96 lg:px-0"
     >
       {sending && !command && (
         <p className="flex items-baseline justify-between gap-3 floating rounded-[1.375rem] px-5 py-4">
