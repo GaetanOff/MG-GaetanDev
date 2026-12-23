@@ -1,5 +1,5 @@
-# Failles de Python 3.15.3 relevées dans l'image Docker, examinées une à une le 17 décembre 2026.
-# Aucune n'a de correctif publié pour Python 3.15 (Grype n'indique que 3.16, pas encore sortie), et
+# Failles de Python 3.15.3 relevées dans l'image Docker, examinées une à une, les dernières le
+# 23 décembre 2026. Aucune n'a de correctif dans une version publiée de Python 3.15, et
 # aucune ne touche le code de l'application. Chaque règle ne vise que la version 3.15.3 : dès que
 # l'image change de version, Grype réévalue tout, et une faille encore présente réapparaît.
 ignore:
@@ -22,6 +22,13 @@ ignore:
     reason: >-
       Lecture trop tolérante des tailles dans http.client. Seul l'envoi de notifications passe par
       lui, vers les serveurs d'Apple, Google, Mozilla et Microsoft, et les redirections sont refusées.
+  - vulnerability: CVE-2026-147483
+    package: { name: python, version: 3.15.3 }
+    reason: >-
+      Plusieurs Content-Length acceptés dans une réponse par http.client. Il ne sert qu'au contrôle
+      de santé, interne au conteneur, et à l'envoi de notifications (mêmes serveurs que ci-dessus) :
+      seul le statut de la réponse est utilisé, et la connexion n'est jamais réutilisée. Corrigé dans
+      la branche 3.15 de Python, après la sortie de 3.15.3.
   - vulnerability: CVE-2026-115791
     package: { name: python, version: 3.15.3 }
     reason: Outils en ligne de commande gzip, tarfile et zipfile, jamais lancés.
