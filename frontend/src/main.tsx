@@ -6,9 +6,11 @@ import { Toaster } from 'sonner'
 import { App } from '@/app'
 import { queryClient } from '@/lib/queries'
 import { watchForUpdates } from '@/lib/update'
+import { watchViewport } from '@/lib/viewport'
 import './styles.css'
 
 watchForUpdates()
+watchViewport()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('#root introuvable')

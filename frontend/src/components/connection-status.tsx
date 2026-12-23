@@ -30,11 +30,16 @@ export function ConnectionStatus({ connection, lost }: { connection: Connection;
   return (
     <p role="status" className="flex min-w-0 items-center gap-3 pl-1 text-sm narrow:tight narrow:gap-2.5">
       <span aria-hidden className={clsx('size-2 shrink-0 rounded-full ring-4 ring-white/5', lost ? 'bg-muted' : DOTS[status])} />
-      <span className="truncate">
-        {lost ? 'Serveur injoignable' : LABELS[status]}
-        {captured_at && (lost || status !== 'syncing') && (
-          <span className="text-muted"> · {formatAgo(captured_at, now)}</span>
-        )}
+      {/* Faute de place, l'ancienneté passe à la ligne. Son point séparateur est alors rogné à gauche. */}
+      <span className="min-w-0 overflow-hidden leading-tight">
+        <span className="-ml-3 flex flex-wrap">
+          <span className="pl-3">{lost ? 'Serveur injoignable' : LABELS[status]}</span>
+          {captured_at && (lost || status !== 'syncing') && (
+            <span className="relative pl-3 whitespace-nowrap text-muted before:absolute before:left-1 before:content-['·']">
+              {formatAgo(captured_at, now)}
+            </span>
+          )}
+        </span>
       </span>
     </p>
   )

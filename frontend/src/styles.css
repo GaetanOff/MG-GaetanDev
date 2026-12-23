@@ -50,6 +50,11 @@
   --nav-height: 4rem;
   /* La barre flotte : elle garde un écart avec le bord, et empiète un peu sur la zone d'iOS. */
   --nav-bottom: max(0.75rem, calc(var(--safe-bottom) - 0.5rem));
+  /* Recalage des éléments fixes sur l'écran visible. Tenu à jour par lib/viewport.ts. */
+  --bar-top: 0px;
+  --bar-bottom: 0px;
+  --sheet-bottom: 0px;
+  --visible-height: 100dvh;
   color-scheme: dark;
 }
 
@@ -59,6 +64,8 @@
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
     scroll-padding-top: calc(var(--safe-top) + 4rem);
+    /* Ici et non sur body, que Safari ignore : sinon la barre suit le rebond de la page. */
+    overscroll-behavior-y: none;
   }
 
   body {
@@ -68,7 +75,6 @@
     font-family: var(--font-sans);
     font-size: var(--text-base);
     line-height: var(--text-base--line-height);
-    overscroll-behavior-y: none;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -118,6 +124,12 @@
 @utility page-x {
   padding-left: max(1.25rem, var(--safe-left));
   padding-right: max(1.25rem, var(--safe-right));
+}
+
+/* Les feuilles et le suivi vont d'un bord à l'autre : en paysage, l'encoche mord sur le côté. */
+@utility sheet-x {
+  padding-left: max(1.5rem, var(--safe-left));
+  padding-right: max(1.5rem, var(--safe-right));
 }
 
 /* Studio de nuit : un halo derrière le toit, et un sol éclairé où l'ombre de la voiture se pose.

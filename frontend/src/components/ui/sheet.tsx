@@ -1,4 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
+import clsx from 'clsx'
 import { type ReactNode, useCallback, useEffect, useRef } from 'react'
 import { swipeToClose } from '@/lib/swipe'
 
@@ -7,6 +8,8 @@ interface SheetProps {
   onOpenChange: (open: boolean) => void
   title: string
   description?: string
+  /** Contenu montré une seule fois : seul un bouton de la feuille la ferme, pas un geste à côté. */
+  locked?: boolean
   children: ReactNode
 }
 
@@ -23,20 +26,33 @@ document.addEventListener(
 
 function restoreFocus(event: Event) {
   event.preventDefault()
-  lastPressed?.focus()
+  // Sans défiler : un bouton de l'en-tête ferait remonter la page à chaque fermeture.
+  lastPressed?.focus({ preventScroll: true })
   // Le bouton est inactif pendant une commande : le contenu prend le relais.
-  if (document.activeElement !== lastPressed) document.getElementById('contenu')?.focus()
+  if (document.activeElement !== lastPressed) {
+    document.getElementById('contenu')?.focus({ preventScroll: true })
+  }
 }
 
 /** Feuille en bas sur mobile, qu'on ferme en la glissant ; fenêtre centrée sur grand écran. */
-export function Sheet({ open, onOpenChange, title, description, children }: SheetProps) {
+export function Sheet({
+  open,
+  onOpenChange,
+  title,
+  description,
+  locked = false,
+  children,
+}: SheetProps) {
   const overlay = useRef<HTMLDivElement>(null)
   const grip = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
-  const close = useRef(onOpenChange)
+  const latest = useRef({ onOpenChange, locked })
   useEffect(() => {
-    close.current = onOpenChange
+    latest.current = { onOpenChange, locked }
   })
+  const keepOpen = (event: Event) => {
+    if (locked) event.preventDefault()
+  }
   const attach = useCallback((node: HTMLDivElement | null) => {
     const sheet = node?.closest<HTMLElement>('[role=dialog]')
     if (!sheet || !grip.current || !body.current) return
@@ -45,7 +61,8 @@ export function Sheet({ open, onOpenChange, title, description, children }: Shee
       grip: grip.current,
       body: body.current,
       backdrop: overlay.current,
-      onClose: () => close.current(false),
+      canClose: () => !latest.current.locked,
+      onClose: () => latest.current.onOpenChange(false),
     })
   }, [])
 
@@ -58,15 +75,20 @@ export function Sheet({ open, onOpenChange, title, description, children }: Shee
         />
         <Dialog.Content
           onCloseAutoFocus={restoreFocus}
-          className="sheet-in panel fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-b-none lg:inset-auto lg:top-1/2 lg:left-1/2 lg:w-112 lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-3xl"
+          onEscapeKeyDown={keepOpen}
+          onInteractOutside={keepOpen}
+          className="sheet-in panel fixed inset-x-0 bottom-(--sheet-bottom) z-50 flex max-h-[min(85dvh,calc(var(--visible-height)-var(--safe-top)-0.5rem))] transition-[bottom,max-height] duration-200 flex-col overflow-hidden rounded-b-none lg:inset-auto lg:top-1/2 lg:left-1/2 lg:w-112 lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-3xl"
           {...(description ? {} : { 'aria-describedby': undefined })}
         >
           <div ref={attach} className="flex min-h-0 flex-col">
             <div
               ref={grip}
-              className="shrink-0 cursor-grab touch-none px-6 pt-3 active:cursor-grabbing lg:cursor-auto lg:px-8 lg:pt-8"
+              className="shrink-0 cursor-grab touch-none sheet-x pt-3 active:cursor-grabbing lg:cursor-auto lg:px-8 lg:pt-8"
             >
-              <div aria-hidden className="mx-auto mb-5 h-1.25 w-10 rounded-full bg-white/20 lg:hidden" />
+              <div
+                aria-hidden
+                className={clsx('mx-auto mb-5 h-1.25 w-10 rounded-full bg-white/20 lg:hidden', locked && 'invisible')}
+              />
               <Dialog.Title className="display text-xl font-medium">{title}</Dialog.Title>
               {description && (
                 <Dialog.Description className="mt-2 text-muted">{description}</Dialog.Description>
@@ -74,7 +96,8 @@ export function Sheet({ open, onOpenChange, title, description, children }: Shee
             </div>
             <div
               ref={body}
-              className="min-h-0 overflow-y-auto overscroll-contain px-6 pb-[max(1.5rem,var(--safe-bottom))] lg:px-8 lg:pb-8"
+              data-sheet-body
+              className="min-h-0 overflow-y-auto overscroll-contain sheet-x pb-[max(1.5rem,var(--safe-bottom))] lg:px-8 lg:pb-8"
             >
               {children}
             </div>

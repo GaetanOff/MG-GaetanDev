@@ -208,6 +208,44 @@ test('glisser vers le bas ferme la feuille, un petit geste la laisse en place', 
   await expect(dialog).toHaveCount(0)
 })
 
+test('fermer les notifications ne fait pas bouger la page', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 700 })
+  await page.goto('/historique')
+  await expect(page.getByRole('heading', { level: 1, name: 'Historique' })).toBeVisible()
+  await expect(page.locator('.skeleton')).toHaveCount(0)
+  await page.evaluate(() => window.scrollTo(0, 400))
+  expect(await page.evaluate(() => window.scrollY)).toBe(400)
+  // Un clic de Playwright ferait lui-même défiler la page jusqu'au bouton.
+  const bell = page.getByRole('button', { name: /Notifications/ })
+  await bell.dispatchEvent('click')
+  await expect(page.getByRole('dialog', { name: 'Notifications' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  // C'est en rendant le focus au bouton que la page remontait.
+  await expect(bell).toBeFocused()
+  expect(await page.evaluate(() => window.scrollY)).toBe(400)
+})
+
+test('la barre de navigation suit l’écran qu’iOS laisse décalé après le clavier', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 700 })
+  await page.goto('/')
+  const bar = page.getByRole('navigation').filter({ visible: true })
+  const bottom = async () => {
+    const box = await bar.boundingBox()
+    return Math.round((box?.y ?? 0) + (box?.height ?? 0))
+  }
+  expect(await bottom()).toBe(700)
+  const shift = (offset: number) =>
+    page.evaluate((value) => {
+      Object.defineProperty(window.visualViewport, 'offsetTop', { value, configurable: true })
+      window.visualViewport?.dispatchEvent(new Event('scroll'))
+    }, offset)
+  await shift(24)
+  await expect.poll(bottom).toBe(724)
+  await shift(0)
+  await expect.poll(bottom).toBe(700)
+})
+
 test('les alertes s’activent chez MG depuis les réglages', async ({ page }) => {
   await page.goto('/reglages')
   const button = page.getByRole('button', { name: 'Activer chez MG' })

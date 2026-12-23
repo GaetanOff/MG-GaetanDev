@@ -43,7 +43,8 @@ export function LocationPage() {
     <>
       <PageTitle>Localisation</PageTitle>
       <div className="relative">
-        <div className="h-[min(52dvh,34rem)] overflow-hidden rounded-3xl shadow-[0_0_0_1px_var(--color-line)] lg:h-[max(26rem,calc(100dvh-15rem))]">
+        {/* Sur téléphone, la carte laisse voir les boutons au-dessus de la barre de navigation. */}
+        <div className="h-[max(min(14rem,52dvh),min(34rem,calc(100dvh-var(--safe-top)-var(--nav-height)-var(--nav-bottom)-24.5rem)))] overflow-hidden rounded-3xl shadow-[0_0_0_1px_var(--color-line)] lg:h-[max(26rem,calc(100dvh-15rem))]">
           {ready ? (
             <Suspense fallback={<Skeleton className="size-full" />}>
               <LocationMap

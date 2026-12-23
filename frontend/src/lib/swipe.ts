@@ -16,11 +16,19 @@ interface SwipeParts {
   /** Contenu défilant : le geste n'y part que s'il est déjà tout en haut. */
   body: HTMLElement
   backdrop: HTMLElement | null
+  canClose: () => boolean
   onClose: () => void
 }
 
 /** Glisser vers le bas pour fermer, sans gêner le défilement du contenu. Renvoie le nettoyage. */
-export function swipeToClose({ sheet, grip, body, backdrop, onClose }: SwipeParts): () => void {
+export function swipeToClose({
+  sheet,
+  grip,
+  body,
+  backdrop,
+  canClose,
+  onClose,
+}: SwipeParts): () => void {
   let start: { x: number; y: number; onControl: boolean } | null = null
   // Les derniers points du geste : deux seuls donneraient une vitesse trop hésitante.
   let trail: { y: number; at: number }[] = []
@@ -28,7 +36,7 @@ export function swipeToClose({ sheet, grip, body, backdrop, onClose }: SwipePart
   let closing = false
 
   const begin = (x: number, y: number, target: EventTarget | null) => {
-    if (closing || !matchMedia(BOTTOM_SHEET).matches || !(target instanceof Element)) return
+    if (closing || !canClose() || !matchMedia(BOTTOM_SHEET).matches || !(target instanceof Element)) return
     if (target.closest('input')) return
     if (!grip.contains(target) && body.scrollTop > 0) return
     start = { x, y, onControl: target.closest('button, a') !== null }

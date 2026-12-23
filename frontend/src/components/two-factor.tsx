@@ -17,7 +17,14 @@ const message = (error: unknown) =>
 export function TwoFactor() {
   const { data } = useTotpStatus()
   const [open, setOpen] = useState(false)
+  // Figé à l'ouverture : l'état relu au retour dans l'application effacerait les codes de secours.
+  const [disabling, setDisabling] = useState(false)
+  const [codes, setCodes] = useState<string[] | null>(null)
   if (!data) return null
+  const close = () => {
+    setOpen(false)
+    setCodes(null)
+  }
   return (
     <div className="mt-7">
       <h3 className="flex items-center gap-2 font-medium">
@@ -32,23 +39,31 @@ export function TwoFactor() {
       <Button
         className="mt-3"
         variant={data.enabled ? 'secondary' : 'primary'}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setDisabling(data.enabled)
+          setOpen(true)
+        }}
       >
         {data.enabled ? 'Désactiver' : 'Activer'}
       </Button>
-      {data.enabled ? (
-        <Sheet
-          open={open}
-          onOpenChange={setOpen}
-          title="Désactiver la validation en deux étapes ?"
-        >
-          <DisableForm onDone={() => setOpen(false)} />
-        </Sheet>
-      ) : (
-        <Sheet open={open} onOpenChange={setOpen} title="Activer la validation en deux étapes">
-          <EnableFlow onDone={() => setOpen(false)} />
-        </Sheet>
-      )}
+      <Sheet
+        open={open}
+        onOpenChange={(next) => !next && close()}
+        title={
+          disabling
+            ? 'Désactiver la validation en deux étapes ?'
+            : 'Activer la validation en deux étapes'
+        }
+        locked={codes !== null}
+      >
+        {codes ? (
+          <RecoveryCodes codes={codes} onDone={close} />
+        ) : disabling ? (
+          <DisableForm onDone={close} />
+        ) : (
+          <EnableFlow onEnabled={setCodes} />
+        )}
+      </Sheet>
     </div>
   )
 }
@@ -58,10 +73,9 @@ function remaining(count: number) {
   return count === 1 ? 'Il reste 1 code de secours.' : `Il reste ${count} codes de secours.`
 }
 
-function EnableFlow({ onDone }: { onDone: () => void }) {
+function EnableFlow({ onEnabled }: { onEnabled: (codes: string[]) => void }) {
   const client = useQueryClient()
   const [setup, setSetup] = useState<TotpSetup | null>(null)
-  const [codes, setCodes] = useState<string[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
 
@@ -81,19 +95,6 @@ function EnableFlow({ onDone }: { onDone: () => void }) {
     }
   }
 
-  if (codes) {
-    return (
-      <RecoveryCodes
-        codes={codes}
-        onDone={() => {
-          void client.invalidateQueries({ queryKey: keys.totp })
-          void client.invalidateQueries({ queryKey: keys.sessions })
-          onDone()
-        }}
-      />
-    )
-  }
-
   if (setup) {
     return (
       <form
@@ -102,7 +103,9 @@ function EnableFlow({ onDone }: { onDone: () => void }) {
           const reply = await post<{ recovery_codes: string[] }>('/auth/totp/enable', {
             code: form.get('code'),
           })
-          setCodes(reply.recovery_codes)
+          onEnabled(reply.recovery_codes)
+          void client.invalidateQueries({ queryKey: keys.totp })
+          void client.invalidateQueries({ queryKey: keys.sessions })
         })}
       >
         <p className="text-sm text-muted">

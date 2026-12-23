@@ -114,6 +114,10 @@ test('une clé de raccourci se montre une fois, répond à Siri, puis se retire'
   const header = (await details.getByText(/^Bearer mgc_/).textContent()) ?? ''
   await expect(details.getByText(/\/api\/shortcuts\/commands\/lock$/)).toBeVisible()
   await expect(details.getByText(/commands\/unlock$/)).toHaveCount(0)
+  // Elle ne sera plus affichée : un toucher à côté ne doit pas la faire disparaître.
+  await page.mouse.click(10, 10)
+  await page.keyboard.press('Escape')
+  await expect(details).toBeVisible()
   // Ce qu'enverrait l'app Raccourcis : la clé seule.
   const spoken = await page.request.get('/api/shortcuts/status', { headers: { Authorization: header } })
   expect(await spoken.text()).toContain('Carburant : 76 %')
@@ -198,6 +202,9 @@ test.describe('validation en deux étapes', () => {
     await expect(list.getByRole('listitem')).toHaveCount(10)
     const codes = await list.getByRole('listitem').allInnerTexts()
     expect(codes).toHaveLength(10)
+    await page.mouse.click(10, 10)
+    await page.keyboard.press('Escape')
+    await expect(list).toBeVisible()
     await sheet.getByRole('button', { name: "C'est noté" }).click()
     await expect(page.getByText('Il reste 10 codes de secours.', { exact: false })).toBeVisible()
 
