@@ -122,7 +122,7 @@ L'historique commence à la première synchronisation. Rien n'est reconstitué a
 | Commande non voulue | Session obligatoire, confirmation exigée aussi côté serveur, limitation de débit |
 | Clé de raccourci volée | Actions limitées à celles confiées, déverrouillage décoché par défaut et refusé si le mot de passe le protège, empreinte seule en base, retrait dans Réglages et à chaque changement de mot de passe |
 | Fuite dans les journaux | Journaux du client SAIC coupés, filtre de masquage global |
-| Injection de script | CSP stricte. Seul script tiers : Turnstile, s'il est activé, sur la page de connexion |
+| Injection de script | CSP stricte. Deux scripts tiers, de Cloudflare : la mesure d'audience sur toutes les pages, et Turnstile, s'il est activé, sur la page de connexion |
 | Requêtes vers des hôtes arbitraires | Abonnements push limités aux services d'Apple, Google, Mozilla et Microsoft |
 
 Les jetons MG restent en mémoire. Un redémarrage entraîne une reconnexion.
@@ -143,7 +143,8 @@ répond pas, les nouvelles connexions sont refusées ; les sessions ouvertes con
 | Apple Plans | Si vous touchez « Y aller à pied » | La position exacte |
 | Open-Meteo | À chaque chauffage programmé « seulement s'il fait froid » | L'adresse IP de votre serveur, la position de la voiture arrondie à environ 1 km, et l'heure du chauffage |
 | Apple, Google, Mozilla, Microsoft | À chaque notification | L'heure et votre contact `VAPID_SUBJECT`. Le contenu est chiffré |
-| Cloudflare | Sur la page de connexion, si Turnstile est activé | L'adresse IP et le navigateur |
+| Cloudflare Turnstile | Sur la page de connexion, s'il est activé | L'adresse IP et le navigateur |
+| Cloudflare Web Analytics | À chaque page ouverte | L'adresse IP, le navigateur, la page visitée et son temps de chargement |
 
 ## Risques acceptés
 

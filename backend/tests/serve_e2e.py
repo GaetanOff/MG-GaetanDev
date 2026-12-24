@@ -13,6 +13,7 @@ from pathlib import Path
 import uvicorn
 
 from mgc import cli, services
+from mgc.core import web
 from mgc.core.config import AppMode, Settings
 from mgc.core.crypto import generate_master_key
 from mgc.main import create_app
@@ -27,6 +28,8 @@ OWNER = ("proprietaire@example.com", "un-mot-de-passe-solide")
 def main() -> None:
     # Chaque test se connecte : la limite par adresse bloquerait la suite. Elle est testée à part.
     services.LOGINS_PER_IP = 1000
+    # Les visites de test ne comptent pas dans l'audience : le navigateur refuse alors le script.
+    web.ANALYTICS_SCRIPT = ""
     mode = AppMode(sys.argv[1])
     port = PORTS[mode]
     url = asyncio.run(fresh_database(f"mgc_e2e_{mode}"))

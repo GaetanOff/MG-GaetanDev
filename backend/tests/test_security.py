@@ -220,8 +220,11 @@ async def test_interface_and_headers(demo_settings: Settings, tmp_path: Path) ->
         assert "MG Companion" in page.text
         assert page.headers["cache-control"] == "no-cache"
         policy = page.headers["content-security-policy"]
-        assert "script-src 'self';" in policy
-        assert "connect-src 'self' https://tiles.openfreemap.org" in policy
+        assert "script-src 'self' https://static.cloudflareinsights.com;" in policy
+        assert (
+            "connect-src 'self' https://tiles.openfreemap.org https://cloudflareinsights.com;"
+            in policy
+        )
         assert (await client.get("/sw.js")).text == "// worker"
 
         asset = await client.get("/assets/app-1a2b.js")

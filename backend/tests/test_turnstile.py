@@ -110,7 +110,8 @@ async def test_secrets_stay_on_the_server(
 
 async def test_cloudflare_is_allowed_when_enabled(client: httpx.AsyncClient) -> None:
     policy = (await client.get("/api/health")).headers["content-security-policy"]
-    assert "script-src 'self' https://challenges.cloudflare.com;" in policy
+    scripts = "https://static.cloudflareinsights.com https://challenges.cloudflare.com"
+    assert f"script-src 'self' {scripts};" in policy
     assert "frame-src https://challenges.cloudflare.com" in policy
 
 
@@ -119,7 +120,7 @@ async def test_disabled_by_default(live_settings: Settings) -> None:
         await create_owner(live_settings)
         assert (await client.get("/api/auth/status")).json()["turnstile_site_key"] is None
         policy = (await client.get("/api/health")).headers["content-security-policy"]
-        assert "cloudflare" not in policy
+        assert "challenges.cloudflare.com" not in policy
         assert (await login(client)).status_code == 200
 
 

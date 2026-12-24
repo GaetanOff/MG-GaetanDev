@@ -21,6 +21,9 @@ from mgc.core.errors import NotFound
 
 MAX_BODY_BYTES = 64 * 1024
 _TURNSTILE = "https://challenges.cloudflare.com"
+# Mesure d'audience, chargée par index.html : le script, puis l'adresse où il envoie ses mesures.
+ANALYTICS_SCRIPT = "https://static.cloudflareinsights.com"
+_ANALYTICS_API = "https://cloudflareinsights.com"
 _IMMUTABLE = "public, max-age=31536000, immutable"
 
 # Python lit ces types dans le système, qui se trompe parfois (Windows) ou les ignore (Linux).
@@ -45,13 +48,13 @@ def security_headers(settings: Settings) -> dict[str, str]:
     turnstile = settings.turnstile_site_key is not None
     policy = {
         "default-src": "'self'",
-        # Turnstile est le seul script tiers, chargé sur la page de connexion s'il est activé.
-        "script-src": f"'self' {_TURNSTILE}" if turnstile else "'self'",
+        # Turnstile ne se charge que sur la page de connexion, et s'il est activé.
+        "script-src": f"'self' {ANALYTICS_SCRIPT}" + (f" {_TURNSTILE}" if turnstile else ""),
         "frame-src": _TURNSTILE if turnstile else "'none'",
         # Les animations et les graphiques posent des styles en ligne.
         "style-src": "'self' 'unsafe-inline'",
         "img-src": f"'self' data: blob: {tiles}",
-        "connect-src": f"'self' {tiles}",
+        "connect-src": f"'self' {tiles} {_ANALYTICS_API}",
         "worker-src": "'self' blob:",
         "object-src": "'none'",
         "base-uri": "'none'",
