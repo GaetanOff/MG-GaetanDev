@@ -138,13 +138,13 @@ function BottomNav() {
   return (
     <nav
       aria-label="Navigation principale"
-      className="pointer-events-none fixed inset-x-0 bottom-(--bar-bottom) z-20 bg-linear-to-t from-bg to-transparent px-3 pb-[var(--nav-bottom)] lg:hidden"
+      className="pointer-events-none fixed inset-x-0 bottom-(--bar-bottom) z-20 bg-linear-to-t from-bg/70 to-transparent px-3 pb-[var(--nav-bottom)] lg:hidden"
     >
-      <div className="floating pointer-events-auto relative mx-auto h-[var(--nav-height)] max-w-lg rounded-[1.375rem] p-1.5">
+      <div className="glass pointer-events-auto relative mx-auto h-[var(--nav-height)] max-w-lg rounded-full p-1">
         {current >= 0 && (
-          <div aria-hidden className="absolute inset-1.5">
+          <div aria-hidden className="absolute inset-1">
             <div
-              className="h-full w-1/5 rounded-2xl bg-white/9 transition-[translate] duration-400 ease-out-soft"
+              className="h-full w-1/5 rounded-full glass-drop transition-[translate] duration-400 ease-out-soft"
               style={{ translate: `${current * 100}%` }}
             />
           </div>
@@ -158,7 +158,7 @@ function BottomNav() {
                 className={({ isActive }) =>
                   clsx(
                     'flex h-full flex-col items-center justify-center tight gap-1.5 text-[0.6875rem] leading-none font-medium transition-colors narrow:text-[0.625rem]',
-                    isActive ? 'text-text' : 'text-muted',
+                    isActive ? 'text-text' : 'text-[#c6ccd2]',
                   )
                 }
               >
