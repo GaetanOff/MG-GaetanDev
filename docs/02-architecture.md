@@ -117,7 +117,7 @@ L'historique commence à la première synchronisation. Rien n'est reconstitué a
 | Vol des identifiants MG | AES-256-GCM, clé hors de la base, jamais renvoyés au navigateur |
 | Vol de session | Jeton aléatoire de 256 bits, seul son SHA-256 est stocké, cookie `__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict` |
 | CSRF | `SameSite=Strict`, contrôle de `Origin` et en-tête dédié obligatoire. Seules exceptions, les routes `/api/shortcuts/` : elles ignorent le cookie et exigent la clé dans l'en-tête `Authorization`, qu'un autre site ne peut pas ajouter |
-| Force brute | Argon2id, limitation par réseau et par compte, Cloudflare Turnstile en option |
+| Force brute | Argon2id, limitation par réseau et par compte, refus annoncé après 3 à 5 s, Cloudflare Turnstile en option |
 | Téléphone perdu | Appareil déconnecté depuis Réglages, notifications coupées avec lui, mot de passe en option pour déverrouiller |
 | Commande non voulue | Session obligatoire, confirmation exigée aussi côté serveur, limitation de débit |
 | Clé de raccourci volée | Actions limitées à celles confiées, déverrouillage décoché par défaut et refusé si le mot de passe le protège, empreinte seule en base, retrait dans Réglages et à chaque changement de mot de passe |
@@ -126,6 +126,9 @@ L'historique commence à la première synchronisation. Rien n'est reconstitué a
 | Requêtes vers des hôtes arbitraires | Abonnements push limités aux services d'Apple, Google, Mozilla et Microsoft |
 
 Les jetons MG restent en mémoire. Un redémarrage entraîne une reconnexion.
+
+Le délai avant un refus est imposé par le serveur, que l'adresse existe ou non. L'essai est compté avant
+l'attente : lancer plusieurs demandes à la fois n'en donne pas davantage.
 
 Turnstile est vérifié par le serveur avant le compteur d'essais du compte : sans jeton valide, un robot
 ne peut ni deviner le mot de passe, ni bloquer votre connexion en multipliant les échecs. Si Cloudflare ne

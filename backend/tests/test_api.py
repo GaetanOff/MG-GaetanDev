@@ -15,6 +15,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import SecretStr
 from sqlalchemy import select, text
 
+from mgc.auth import service as auth_service
 from mgc.cli import _create_user
 from mgc.commands.models import Command
 from mgc.core import config
@@ -354,6 +355,34 @@ async def test_a_stranger_cannot_lock_the_owner_out(live_settings: Settings) -> 
         async with from_address(client, "198.51.100.7") as owner:
             right = {"email": OWNER, "password": OWNER_PASSWORD}
             assert (await send(owner, "POST", "/api/auth/login", right)).status_code == 200
+
+
+async def test_failed_logins_wait_without_blocking_the_owner(
+    live_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plus d'échecs en attente que de connexions à la base : le propriétaire entre quand même."""
+    delay = 2.0
+    monkeypatch.setattr(auth_service, "FAILURE_DELAY_SECONDS", (delay, delay))
+    async with running_app(live_settings) as client:
+        await create_owner(live_settings)
+        loop = asyncio.get_running_loop()
+
+        async def attempt(address: str, email: str, password: str) -> tuple[int, float]:
+            async with from_address(client, address) as visitor:
+                started = loop.time()
+                body = {"email": email, "password": password}
+                response = await send(visitor, "POST", "/api/auth/login", body)
+                return response.status_code, loop.time() - started
+
+        *failures, success = await asyncio.gather(
+            attempt("203.0.113.1", OWNER, "mauvais-mot-de-passe"),
+            *(attempt(f"203.0.113.{n}", f"inconnu{n}@example.com", "z" * 12) for n in range(2, 13)),
+            attempt("198.51.100.7", OWNER, OWNER_PASSWORD),
+        )
+    assert [code for code, _ in failures] == [401] * 12
+    assert min(seconds for _, seconds in failures) >= delay
+    assert success[0] == 200
+    assert success[1] < delay
 
 
 async def test_login_burst_is_bounded_and_does_not_freeze(live_settings: Settings) -> None:

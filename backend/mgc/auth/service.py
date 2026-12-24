@@ -22,6 +22,9 @@ from mgc.shortcuts.models import ShortcutKey
 
 MIN_PASSWORD_LENGTH = 12
 _TOUCH_INTERVAL = timedelta(minutes=10)
+# Attente avant d'annoncer une adresse ou un mot de passe faux, tirée au sort entre ces bornes.
+FAILURE_DELAY_SECONDS = (3.0, 5.0)
+_random = secrets.SystemRandom()
 
 _hasher = PasswordHasher()
 # Chaque calcul occupe un cœur et 64 Mo : deux à la fois, hors de la boucle d'événements.
@@ -122,6 +125,9 @@ async def authenticate(db: AsyncSession, email: str, password: str) -> User:
     user = await db.scalar(select(User).where(User.email == normalize_email(email)))
     stored = user.password_hash if user else None
     if not await _compute(verify_password, stored, password) or user is None:
+        # Rend d'abord la connexion à la base : quelques échecs simultanés les prendraient toutes.
+        await db.close()
+        await asyncio.sleep(_random.uniform(*FAILURE_DELAY_SECONDS))
         raise WrongCredentials
     if user.password_hash and _hasher.check_needs_rehash(user.password_hash):
         user.password_hash = await _compute(_hasher.hash, password)

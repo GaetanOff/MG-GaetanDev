@@ -34,8 +34,13 @@ test('du premier accès à la première commande', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Adresse e-mail').fill('proprietaire@example.com')
   await page.getByLabel('Mot de passe').fill('mauvais-mot-de-passe')
-  await page.getByRole('button', { name: 'Se connecter' }).click()
+  const signIn = page.getByRole('button', { name: 'Se connecter' })
+  await signIn.click()
+  const sentAt = Date.now()
+  // Le refus se fait attendre 3 à 5 s, bouton occupé.
+  await expect(signIn).toHaveAttribute('aria-busy', 'true')
   await expect(page.getByRole('alert')).toHaveText('Adresse ou mot de passe incorrect.')
+  expect(Date.now() - sentAt).toBeGreaterThan(2_500)
   await page.getByLabel('Mot de passe').fill('un-mot-de-passe-solide')
   await page.getByRole('button', { name: 'Se connecter' }).click()
 

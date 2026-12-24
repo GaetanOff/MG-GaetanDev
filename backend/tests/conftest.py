@@ -11,6 +11,7 @@ from alembic import command as alembic
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
+from mgc.auth import service as auth_service
 from mgc.cli import alembic_config
 from mgc.core import config
 from mgc.core.config import AppMode, Settings
@@ -71,7 +72,9 @@ def _no_real_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     """Les pauses ménagent la vraie voiture et les serveurs MG. Ici, tout est simulé.
 
     Le client SAIC attend 1 à 3 s avant de redemander une réponse, et la démo imite ce délai.
+    Une connexion refusée attend aussi, contre la force brute : ce délai est testé à part.
     """
+    monkeypatch.setattr(auth_service, "FAILURE_DELAY_SECONDS", (0.0, 0.0))
     wait_fixed = tenacity.wait_fixed
     monkeypatch.setattr(tenacity, "wait_fixed", lambda wait: wait_fixed(min(wait, 0.01)))
     defaults = DemoVehicleProvider.__init__.__kwdefaults__
