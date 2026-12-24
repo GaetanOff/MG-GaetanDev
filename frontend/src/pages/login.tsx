@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useState } from 'react'
 import { KeyRound, Smartphone } from 'lucide-react'
+import { Signature } from '@/components/signature'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/controls'
 import { useTurnstile } from '@/components/turnstile'
@@ -36,23 +37,26 @@ export function LoginPage() {
   })
 
   return (
-    <main className="page-x grid min-h-dvh items-center pt-[calc(var(--safe-top)+2rem)] pb-[calc(var(--safe-bottom)+2rem)] lg:grid-cols-[minmax(0,1fr)_27rem] lg:gap-12 lg:px-12">
-      <VehicleStage className="-mx-5 lg:mx-0" />
-      <div className="mx-auto w-full max-w-sm lg:panel lg:max-w-none lg:p-10">
-        <h1 className="display text-[2.25rem] leading-tight font-medium">MG Companion</h1>
-        <p className="mt-1 text-muted">Your MG, Your Control.</p>
-        <div className="mt-8 min-h-64 lg:min-h-36">
-          {error ? (
-            <LoadError error={error} onRetry={() => refetch()} />
-          ) : !data ? null : data.mode === 'demo' ? (
-            <DemoEntry siteKey={data.turnstile_site_key} />
-          ) : data.has_user ? (
-            <LoginForm siteKey={data.turnstile_site_key} />
-          ) : (
-            <FirstRun />
-          )}
+    <main className="page-x flex min-h-dvh flex-col pt-[calc(var(--safe-top)+2rem)] pb-[calc(var(--safe-bottom)+1rem)] lg:px-12">
+      <div className="grid flex-1 items-center lg:grid-cols-[minmax(0,1fr)_27rem] lg:gap-12">
+        <VehicleStage className="-mx-5 lg:mx-0" />
+        <div className="mx-auto w-full max-w-sm lg:panel lg:max-w-none lg:p-10">
+          <h1 className="display text-[2.25rem] leading-tight font-medium">MG Companion</h1>
+          <p className="mt-1 text-muted">Your MG, Your Control.</p>
+          <div className="mt-8 min-h-64 lg:min-h-36">
+            {error ? (
+              <LoadError error={error} onRetry={() => refetch()} />
+            ) : !data ? null : data.mode === 'demo' ? (
+              <DemoEntry siteKey={data.turnstile_site_key} />
+            ) : data.has_user ? (
+              <LoginForm siteKey={data.turnstile_site_key} />
+            ) : (
+              <FirstRun />
+            )}
+          </div>
         </div>
       </div>
+      <Signature className="mt-6" />
     </main>
   )
 }
