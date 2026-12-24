@@ -170,12 +170,16 @@ test('une alerte de la voiture arrive dans les notifications et l’historique',
 })
 
 test('une notification supprimée quitte la liste mais reste dans l’historique', async ({ page }) => {
+  // Reçues avant d'ouvrir la page : une alerte arrivée pendant le comptage le fausserait.
+  // Trois, pour que « Tout effacer » reste proposé après une suppression.
+  for (let i = 0; i < 3; i++) await setScenario(page, 'alarm')
   await page.goto('/reglages')
-  await page.getByRole('radio', { name: 'Alerte de la voiture' }).click()
   await page.getByRole('button', { name: /Notifications/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Notifications' })
   const remove = dialog.getByRole('button', { name: /Supprimer « Alerte de la voiture/ })
+  await expect(remove.first()).toBeVisible()
   const before = await remove.count()
+  expect(before).toBeGreaterThanOrEqual(3)
   await remove.first().click()
   await expect(remove).toHaveCount(before - 1)
   await dialog.getByRole('button', { name: 'Tout effacer' }).click()
