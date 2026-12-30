@@ -133,6 +133,11 @@ def gen_keys() -> None:
     print(f"VAPID_PRIVATE_KEY={b64(private.private_numbers().private_value.to_bytes(32, 'big'))}")
 
 
+# Copie brute de la réponse, avec des champs que le client ne connaît pas : rien ne dit s'ils sont
+# personnels, et ceux qu'il connaît sont déjà affichés.
+_UNCHECKED_FIELDS = frozenset({"raw_data"})
+
+
 def _redacted(value: Any) -> Any:
     if is_dataclass(value) and not isinstance(value, type):
         value = asdict(value)
@@ -140,7 +145,7 @@ def _redacted(value: Any) -> Any:
         return {
             k: "[masqué]" if k in _PRIVATE_FIELDS and v else _redacted(v)
             for k, v in value.items()
-            if v is not None
+            if v is not None and k not in _UNCHECKED_FIELDS
         }
     if isinstance(value, list):
         return [_redacted(item) for item in value]
