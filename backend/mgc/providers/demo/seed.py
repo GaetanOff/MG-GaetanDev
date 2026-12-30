@@ -81,7 +81,13 @@ class _Simulation:
         )
 
 
-def _record(sim: _Simulation, vehicle_id: int, status: VehicleStatus) -> None:
+def _record(
+    sim: _Simulation,
+    vehicle_id: int,
+    status: VehicleStatus,
+    *,
+    departure: datetime | None = None,
+) -> None:
     snapshot = Snapshot(
         vehicle_id=vehicle_id,
         source=status.source,
@@ -97,7 +103,9 @@ def _record(sim: _Simulation, vehicle_id: int, status: VehicleStatus) -> None:
         previous = Reading.from_snapshot(sim.snapshots[-1])
         current = Reading.from_snapshot(snapshot)
         open_trip = sim.trips[-1] if sim.trips and sim.trips[-1].is_open else None
-        created = track(open_trip, previous, current)
+        # Le démarrage est signalé, comme par MG.
+        starts = () if departure is None else (departure,)
+        created = track(open_trip, previous, current, starts)
         if created is not None:
             created.vehicle_id = vehicle_id
             sim.trips.append(created)
@@ -134,6 +142,7 @@ def _drive(
             sim,
             vehicle_id,
             sim.status(at, running=step < stops, trip_km=distance_km * step / stops),
+            departure=departure,
         )
     return departure + duration
 

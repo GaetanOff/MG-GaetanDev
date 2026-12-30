@@ -40,6 +40,7 @@ class TripOut(BaseModel):
     id: int
     started_at: datetime
     ended_at: datetime
+    start_unknown: bool
     distance_km: float
     start_odometer_km: float
     end_odometer_km: float
@@ -55,6 +56,7 @@ class TripOut(BaseModel):
             id=trip.id,
             started_at=trip.started_at,
             ended_at=trip.ended_at,
+            start_unknown=trip.start_unknown,
             distance_km=trip.distance_km,
             start_odometer_km=trip.start_odometer_km,
             end_odometer_km=trip.end_odometer_km,

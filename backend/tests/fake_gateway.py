@@ -12,7 +12,7 @@ import json
 import socket
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
@@ -160,10 +160,17 @@ class FakeGateway:
         self.token = "jeton-de-l-application-officielle"
 
     def post_message(
-        self, type_: str, title: str, *, minutes_ago: float = 0, vin: str = VIN
+        self,
+        type_: str,
+        title: str,
+        *,
+        minutes_ago: float = 0,
+        at: datetime | None = None,
+        vin: str = VIN,
     ) -> None:
         """Dépose un message au format d'une vraie passerelle : heure locale, sans fuseau."""
-        at = datetime.now(tz=ZoneInfo("Europe/Paris")) - timedelta(minutes=minutes_ago)
+        at = (at or datetime.now(tz=UTC)) - timedelta(minutes=minutes_ago)
+        at = at.astimezone(ZoneInfo("Europe/Paris"))
         self.messages.insert(
             0,
             {

@@ -24,6 +24,8 @@ class Trip(Base):
     end_odometer_km: Mapped[float]
     fuel_start_pct: Mapped[int | None]
     fuel_end_pct: Mapped[int | None]
+    # Aucun relevé ni message ne date le départ : `started_at` ne sert alors qu'au tri.
+    start_unknown: Mapped[bool] = mapped_column(default=False, server_default="false")
     refuelled: Mapped[bool] = mapped_column(default=False)
     is_open: Mapped[bool] = mapped_column(default=True)
     end_latitude: Mapped[float | None]

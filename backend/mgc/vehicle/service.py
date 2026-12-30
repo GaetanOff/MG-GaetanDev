@@ -13,14 +13,14 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.core.config import Settings
 from mgc.core.crypto import sha256_hex
 from mgc.core.db import SessionFactory, utcnow
 from mgc.core.errors import ServiceUnavailable, TooManyRequests
-from mgc.notifications.models import EventType
+from mgc.notifications.models import Event, EventType
 from mgc.notifications.service import Notifier
 from mgc.providers.base import (
     EmptyStatus,
@@ -36,7 +36,7 @@ from mgc.providers.base import (
 from mgc.vehicle.alerts import evaluate
 from mgc.vehicle.domain import VehicleIdentity, VehicleStatus
 from mgc.vehicle.models import Vehicle
-from mgc.vehicle.state import current_values, ingest, observed_at
+from mgc.vehicle.state import current_values, ingest, last_value, observed_at
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,8 @@ _FAILURES_BEFORE_ALERT = 4
 _STALLED_SECONDS = 900
 _DRIVING_INTERVAL = timedelta(minutes=5)
 _START_FOLLOW_UP = timedelta(minutes=20)
+# MG répète le relevé du départ pendant tout le trajet. Au-delà, il a sans doute manqué l'arrêt.
+_LONGEST_DRIVE = timedelta(hours=4)
 _DOOR_FIELDS = ("door_driver", "door_passenger", "door_rear_left", "door_rear_right", "boot")
 
 
@@ -340,27 +342,12 @@ class VehicleService:
             vehicle = await self.find_vehicle(db)
             if vehicle is None:
                 return False
+            # Sans péremption : tant que MG n'a pas transmis l'arrêt, la voiture roule.
+            running = last_value(vehicle, "engine_running") is True
+            running_at = observed_at(vehicle, "engine_running")
+            driving = running and running_at is not None and now - running_at < _LONGEST_DRIVE
+            await self._watch_lock(db, vehicle, now, running=running)
             values = current_values(vehicle, now)
-            driving = bool(values.get("engine_running"))
-            if values.get("locked") is not False or driving:
-                vehicle.unlocked_since = None
-                vehicle.unlocked_alert_sent = False
-            else:
-                seen = observed_at(vehicle, "locked") or now
-                vehicle.unlocked_since = vehicle.unlocked_since or seen
-                delay = timedelta(minutes=self._settings.unlocked_alert_minutes)
-                if not vehicle.unlocked_alert_sent and now - vehicle.unlocked_since >= delay:
-                    vehicle.unlocked_alert_sent = True
-                    local = seen.astimezone(self._settings.tz)
-                    await self._notifier.notify(
-                        db,
-                        vehicle_id=vehicle.id,
-                        type=EventType.UNLOCKED,
-                        title="Voiture déverrouillée",
-                        body=f"Elle n'était pas verrouillée au dernier contact, à {local:%H:%M}.",
-                        occurred_at=now,
-                        url="/commandes",
-                    )
             raised, vehicle.active_alerts = evaluate(values, vehicle.active_alerts)
             for title, body in raised:
                 await self._notifier.notify(
@@ -373,6 +360,42 @@ class VehicleService:
                 )
             await db.commit()
         return driving
+
+    async def _watch_lock(
+        self, db: AsyncSession, vehicle: Vehicle, now: datetime, *, running: bool
+    ) -> None:
+        """Prévient une fois par arrêt si la voiture reste déverrouillée."""
+        seen = observed_at(vehicle, "locked")
+        left_at = await db.scalar(
+            select(func.max(Event.occurred_at)).where(
+                Event.vehicle_id == vehicle.id, Event.type == EventType.VEHICLE_START
+            )
+        )
+        # Un verrouillage observé avant le dernier départ ne dit rien de la voiture garée.
+        outdated = seen is not None and left_at is not None and left_at >= seen
+        if seen is None or outdated or running or last_value(vehicle, "locked") is not False:
+            vehicle.unlocked_since = None
+            vehicle.unlocked_alert_sent = False
+            return
+        since = vehicle.unlocked_since
+        if since is None or (left_at is not None and since <= left_at):
+            # Nouvel arrêt : le délai court depuis le relevé qui le montre.
+            vehicle.unlocked_since = since = seen
+            vehicle.unlocked_alert_sent = False
+        delay = timedelta(minutes=self._settings.unlocked_alert_minutes)
+        if vehicle.unlocked_alert_sent or now - since < delay:
+            return
+        vehicle.unlocked_alert_sent = True
+        await self._notifier.notify(
+            db,
+            vehicle_id=vehicle.id,
+            type=EventType.UNLOCKED,
+            title="Voiture déverrouillée",
+            body="Elle n'était pas verrouillée au dernier contact,"
+            f" à {seen.astimezone(self._settings.tz):%H:%M}.",
+            occurred_at=now,
+            url="/commandes",
+        )
 
     # Lecture
 

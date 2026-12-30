@@ -136,6 +136,53 @@ async def test_start_and_alarm_notify_once(live_settings: Settings, gateway: Fak
         assert gateway.message_writes == 0, "les messages MG ne sont ni lus ni supprimés"
 
 
+async def test_repeated_start_counts_once(live_settings: Settings, gateway: FakeGateway) -> None:
+    """MG envoie parfois plusieurs messages, d'identifiants différents, pour un seul démarrage."""
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        watcher = services_of(client).messages
+        await watcher.check()
+        start = datetime.now(tz=UTC).replace(microsecond=0) - timedelta(minutes=5)
+
+        async def starts() -> list[datetime]:
+            await watcher.check()
+            entries = [e for e in await journal(client, "event") if e["kind"] == "event"]
+            assert len(await notifications(client)) == len(entries)
+            return sorted(datetime.fromisoformat(e["at"]) for e in entries)
+
+        for seconds in (0, 0, 3):
+            gateway.post_message("323", "Vehicle Start", at=start + timedelta(seconds=seconds))
+        assert await starts() == [start], "même lot"
+
+        gateway.post_message("323", "Vehicle Start", at=start + timedelta(seconds=5))
+        assert await starts() == [start], "lot suivant"
+        async with services_of(client).sessions() as db:
+            vehicle = await services_of(client).vehicles.require_vehicle(db)
+            assert vehicle.last_message_id == str(gateway.messages[0]["messageId"])
+
+        again = start + timedelta(minutes=1)
+        gateway.post_message("323", "Vehicle Start", at=again)
+        assert await starts() == [start, again], "deux vrais démarrages"
+
+
+async def test_simultaneous_alarms_are_all_kept(
+    live_settings: Settings, gateway: FakeGateway
+) -> None:
+    async with running_app(live_settings) as client:
+        await login_live(client, live_settings)
+        await connect_account(client)
+        watcher = services_of(client).messages
+        await watcher.check()
+        now = datetime.now(tz=UTC)
+        gateway.post_message("323", "Vehicle Start", at=now)
+        for title in ("Vehicle moved", "Vehicle moved", "Low battery"):
+            gateway.post_message("805", title, at=now)
+        await watcher.check()
+        types = [i["type"] for i in await notifications(client)]
+        assert sorted(types) == ["alarm", "alarm", "alarm", "vehicle_start"]
+
+
 async def test_one_unreadable_message_does_not_hide_the_others(
     live_settings: Settings, gateway: FakeGateway
 ) -> None:

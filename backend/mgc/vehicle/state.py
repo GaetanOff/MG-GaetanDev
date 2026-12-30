@@ -7,11 +7,11 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.history.models import Trip
-from mgc.history.trips import Reading, refuelled_between, track
+from mgc.history.trips import START_TOLERANCE, Reading, refuelled_between, track
 from mgc.notifications.models import Event, EventType
 from mgc.vehicle.domain import VehicleStatus
 from mgc.vehicle.models import Snapshot, Vehicle
@@ -181,29 +181,34 @@ async def _derive_history(
     if previous.fuel_pct is None:
         # Sans le dernier niveau connu, un plein fait entre-temps passerait inaperçu.
         previous = replace(previous, fuel_pct=await _last_fuel(db, vehicle, previous))
-    open_trip = await db.scalar(
+    last_trip = await db.scalar(
         select(Trip)
-        .where(Trip.vehicle_id == vehicle.id, Trip.is_open)
-        .order_by(Trip.ended_at.desc())
+        .where(Trip.vehicle_id == vehicle.id)
+        .order_by(Trip.ended_at.desc(), Trip.id.desc())
         .limit(1)
     )
-    created = track(open_trip, previous, current)
+    open_trip = last_trip if last_trip is not None and last_trip.is_open else None
+    starts = await _starts_since(db, vehicle, last_trip, current)
+    created = track(open_trip, previous, current, starts)
     if created is not None:
         created.vehicle_id = vehicle.id
-        # Si MG a signalé le démarrage, l'heure de départ est connue au lieu d'être encadrée.
-        started_at = await db.scalar(
-            select(func.min(Event.occurred_at)).where(
-                Event.vehicle_id == vehicle.id,
-                Event.type == EventType.VEHICLE_START,
-                # MG date le démarrage et le relevé qu'il provoque de la même seconde.
-                Event.occurred_at >= previous.captured_at,
-                Event.occurred_at < current.captured_at,
-            )
-        )
-        created.started_at = started_at or created.started_at
         db.add(created)
     if refuelled_between(previous, current):
         db.add(refuel_event(vehicle.id, previous, current, tank_l))
+
+
+async def _starts_since(
+    db: AsyncSession, vehicle: Vehicle, last_trip: Trip | None, current: Reading
+) -> list[datetime]:
+    """Démarrages signalés par MG depuis la fin du dernier trajet."""
+    query = select(Event.occurred_at).where(
+        Event.vehicle_id == vehicle.id,
+        Event.type == EventType.VEHICLE_START,
+        Event.occurred_at <= current.captured_at + START_TOLERANCE,
+    )
+    if last_trip is not None:
+        query = query.where(Event.occurred_at >= last_trip.ended_at - START_TOLERANCE)
+    return list(await db.scalars(query.order_by(Event.occurred_at)))
 
 
 async def _last_fuel(db: AsyncSession, vehicle: Vehicle, until: Reading) -> int | None:
@@ -251,6 +256,11 @@ def current_values(vehicle: Vehicle, now: datetime) -> dict[str, Any]:
             continue
         values[key] = entry["v"]
     return values
+
+
+def last_value(vehicle: Vehicle, field: str) -> Any:
+    """Dernière valeur reçue, même périmée pour l'affichage."""
+    return vehicle.state.get(field, {}).get("v")
 
 
 def observed_at(vehicle: Vehicle, *fields: str) -> datetime | None:

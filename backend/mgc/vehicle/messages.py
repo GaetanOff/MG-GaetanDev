@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 # Un démarrage ancien n'apprend plus rien. Une alerte reste utile, même reçue en retard.
 _START_FRESHNESS = timedelta(minutes=30)
 _LATE = timedelta(minutes=10)
+# MG envoie parfois plusieurs messages, d'identifiants différents, pour un même démarrage.
+_SAME_START = timedelta(seconds=5)
 # Écart toléré dans l'ordre d'arrivée des messages.
 _DISORDER = timedelta(hours=1)
 # Un quart d'heure au rythme par défaut.
@@ -162,6 +164,7 @@ class MessageWatcher:
                 Event.vehicle_id == vehicle.id, Event.external_id.is_not(None)
             )
         )
+        starts = await _recorded_starts(db, vehicle, messages)
         started_at: datetime | None = None
         # MG date à la seconde : à égalité, l'ordre de la boîte départage.
         for message in sorted(reversed(messages), key=lambda m: m.sent_at):
@@ -171,6 +174,9 @@ class MessageWatcher:
                 newest_known is None or message.sent_at >= newest_known - _DISORDER
             )
             if message.kind is MessageKind.START:
+                if any(abs(message.sent_at - start) <= _SAME_START for start in starts):
+                    continue
+                starts.append(message.sent_at)
                 fresh = fresh and now - message.sent_at <= _START_FRESHNESS
                 started_at = message.sent_at if fresh else started_at
             await self._notify(db, vehicle.id, message, notify=fresh)
@@ -202,3 +208,20 @@ class MessageWatcher:
             allowed=notify,
             urgent=message.kind is MessageKind.ALARM,
         )
+
+
+async def _recorded_starts(
+    db: AsyncSession, vehicle: Vehicle, messages: list[VehicleMessage]
+) -> list[datetime]:
+    """Démarrages déjà au journal, sur la période des messages reçus."""
+    dates = [message.sent_at for message in messages]
+    return list(
+        await db.scalars(
+            select(Event.occurred_at).where(
+                Event.vehicle_id == vehicle.id,
+                Event.type == EventType.VEHICLE_START,
+                Event.occurred_at >= min(dates) - _SAME_START,
+                Event.occurred_at <= max(dates) + _SAME_START,
+            )
+        )
+    )

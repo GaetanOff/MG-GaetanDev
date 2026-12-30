@@ -33,17 +33,35 @@ class Car:
         self.client = client
         self._gateway = gateway
         self._vehicles = services_of(client).vehicles
+        self._messages = services_of(client).messages
         self._start = datetime.fromtimestamp(gateway.status_time, tz=UTC)
 
-    async def poll(self, minute: float, *, captured: float | None = None, **raw: Any) -> None:
-        """Passage à `minute`. `captured` : minute du relevé, si MG en répète un ancien."""
-        now = self._start + timedelta(minutes=minute)
-        at = now if captured is None else self._start + timedelta(minutes=captured)
-        self._gateway.status = MG3_STATUS | raw
-        self._gateway.status_time = int(at.timestamp())
-        self._vehicles._clock = lambda: now
+    def at(self, minute: float) -> datetime:
+        return self._start + timedelta(minutes=minute)
+
+    def _set_clock(self, minute: float) -> None:
+        now = self.at(minute)
+        self._vehicles._clock = self._messages._clock = lambda: now
         self._vehicles.provider._clock = lambda: now  # type: ignore[union-attr]
-        await self._vehicles.tick()
+
+    async def poll(self, minute: float, *, captured: float | None = None, **raw: Any) -> timedelta:
+        """Passage à `minute`. `captured` : minute du relevé, si MG en répète un ancien.
+
+        Renvoie le délai avant le passage suivant.
+        """
+        self._set_clock(minute)
+        self._gateway.status = MG3_STATUS | raw
+        self._gateway.status_time = int(
+            self.at(minute if captured is None else captured).timestamp()
+        )
+        return await self._vehicles.tick()
+
+    async def start(self, *minutes: float, received: float | None = None) -> None:
+        """MG signale des démarrages, lus ensemble à la minute `received`."""
+        for minute in minutes:
+            self._gateway.post_message("323", "Vehicle Start", at=self.at(minute))
+        self._set_clock(max(minutes) if received is None else received)
+        await self._messages.check()
 
     async def shown(self) -> tuple[Any, ...]:
         values = (await self.client.get("/api/vehicle")).json()["vehicle"]["values"]

@@ -1,11 +1,13 @@
 """Détection des trajets et des pleins à partir des relevés.
 
-L'API MG ne fournit pas de trajets. Un trajet est une hausse du kilométrage entre deux relevés ;
-deux trajets courts entre deux lectures sont donc comptés ensemble.
+L'API MG ne fournit pas de trajets. Un trajet est une hausse du kilométrage entre deux relevés. MG
+signale les démarrages à part : ils datent les départs et séparent deux trajets, à condition qu'un
+relevé donne le kilométrage de l'arrêt. Sinon, les deux sont comptés ensemble.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -15,6 +17,10 @@ from mgc.vehicle.models import Snapshot
 MIN_MOVE_KM = 0.1
 REFUEL_STEP_PCT = 5
 MAX_GAP = timedelta(minutes=30)
+# MG date un démarrage et le relevé qu'il provoque à quelques secondes près.
+START_TOLERANCE = timedelta(seconds=5)
+# Au-delà, l'heure de départ est fausse : le compteur a été relevé en retard.
+MAX_AVERAGE_KMH = 150
 
 
 @dataclass(frozen=True)
@@ -48,22 +54,31 @@ def refuelled_between(previous: Reading, current: Reading) -> bool:
     return current.fuel_pct - previous.fuel_pct >= REFUEL_STEP_PCT
 
 
-def track(open_trip: Trip | None, previous: Reading, current: Reading) -> Trip | None:
-    """Fait avancer le trajet en cours, ou en ouvre un. Renvoie un nouveau trajet à enregistrer."""
+def track(
+    open_trip: Trip | None,
+    previous: Reading,
+    current: Reading,
+    starts: Sequence[datetime] = (),
+) -> Trip | None:
+    """Fait avancer le trajet en cours, ou en ouvre un. Renvoie un nouveau trajet à enregistrer.
+
+    `starts` : démarrages signalés par MG depuis la fin du dernier trajet, à 5 secondes près.
+    """
     if current.odometer_km - previous.odometer_km < MIN_MOVE_KM:
         if open_trip is not None and current.engine_running is not True:
             open_trip.is_open = False
         return None
 
     created: Trip | None = None
-    # MG répète le relevé capté au démarrage tant que la voiture roule : sa date est le départ.
-    left_at = previous.captured_at if previous.engine_running else previous.last_seen_at
-    if open_trip is None or not _continues(open_trip, current):
+    restarted_at = _restart(open_trip, previous, current, starts) if open_trip else None
+    if open_trip is None or restarted_at or not _continues(open_trip, current, starts):
         if open_trip is not None:
             open_trip.is_open = False
+        started_at, start_unknown = _departure(previous, current, starts, restarted_at)
         open_trip = created = Trip(
             journey_id=current.journey_id,
-            started_at=min(left_at, current.captured_at),
+            started_at=started_at,
+            start_unknown=start_unknown,
             start_odometer_km=previous.odometer_km,
             fuel_start_pct=previous.fuel_pct,
             refuelled=False,
@@ -79,7 +94,56 @@ def track(open_trip: Trip | None, previous: Reading, current: Reading) -> Trip |
     return created
 
 
-def _continues(trip: Trip, current: Reading) -> bool:
-    if trip.journey_id is not None and current.journey_id is not None:
+def _continues(trip: Trip, current: Reading, starts: Sequence[datetime]) -> bool:
+    # Un relevé capté au redémarrage porte déjà le numéro du trajet suivant, mais son kilométrage
+    # est celui de l'arrivée : il termine d'abord ce trajet.
+    at_restart = any(start >= _restart_floor(current) for start in starts)
+    if trip.journey_id is not None and current.journey_id is not None and not at_restart:
         return trip.journey_id == current.journey_id
     return current.captured_at - trip.ended_at <= MAX_GAP
+
+
+def _restart(
+    trip: Trip, previous: Reading, current: Reading, starts: Sequence[datetime]
+) -> datetime | None:
+    """Dernier démarrage signalé depuis la fin du trajet, avant que la voiture reparte.
+
+    Un démarrage postérieur au dernier relevé de l'arrêt ne compte pas : la voiture a pu rouler
+    entre les deux, le kilométrage de l'arrêt est inconnu.
+    """
+    since = trip.ended_at - START_TOLERANCE
+    if not trip.start_unknown:
+        # Le démarrage qui a ouvert le trajet ne le coupe pas.
+        since = max(since, trip.started_at + START_TOLERANCE)
+    until = min(previous.captured_at + START_TOLERANCE, current.captured_at)
+    return max((start for start in starts if since <= start <= until), default=None)
+
+
+def _restart_floor(current: Reading) -> datetime:
+    """À partir de cette date, un démarrage est celui que `current` montre, pas un départ."""
+    if current.engine_running is False:
+        return current.captured_at
+    return current.captured_at - START_TOLERANCE
+
+
+def _departure(
+    previous: Reading,
+    current: Reading,
+    starts: Sequence[datetime],
+    restarted_at: datetime | None,
+) -> tuple[datetime, bool]:
+    """Date le départ. Renvoie aussi True si elle n'est qu'un ordre de grandeur."""
+    since, until = previous.captured_at - START_TOLERANCE, _restart_floor(current)
+    reported = restarted_at or min((s for s in starts if since <= s < until), default=None)
+    if previous.engine_running is not True:
+        # MG a pu répéter ce relevé après le départ : sa dernière lecture ne prouve rien.
+        return reported or min(previous.last_seen_at, current.captured_at), reported is None
+
+    # MG répète le relevé capté au démarrage tant que la voiture roule : sa date est le départ.
+    started_at = reported or min(previous.captured_at, current.captured_at)
+    distance = current.odometer_km - previous.odometer_km
+    latest = current.captured_at - timedelta(hours=distance / MAX_AVERAGE_KMH)
+    if started_at <= latest:
+        return started_at, False
+    earlier = max((start for start in starts if start <= latest), default=None)
+    return earlier or started_at, earlier is None

@@ -132,6 +132,8 @@ export interface Trip {
   id: number
   started_at: string
   ended_at: string
+  /** Rien ne date le départ : `started_at` ne sert alors qu'au tri. */
+  start_unknown: boolean
   distance_km: number
   start_odometer_km: number
   end_odometer_km: number

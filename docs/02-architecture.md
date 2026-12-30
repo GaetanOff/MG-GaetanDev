@@ -94,13 +94,26 @@ fausse : le dernier la remplace. Relire le même relevé ne compte pas. Pendant 
 conforme à l'ancienne référence suffit à y revenir. Les relevés faux acceptés entre-temps restent en
 base, marqués `discarded` et ignorés partout ; les trajets et les pleins qui en venaient sont supprimés.
 
+### Voiture restée déverrouillée
+
+Pendant un trajet, le cache de MG répète souvent le relevé capté au démarrage : moteur allumé, voiture
+déverrouillée. L'affichage oublie « moteur allumé » après 20 minutes, mais pas la surveillance : tant que
+MG n'a pas transmis l'arrêt, la voiture est tenue pour en route. Un verrouillage observé avant le dernier
+démarrage signalé ne compte pas non plus. Le délai de l'alerte court depuis le relevé, moteur éteint, qui
+montre la voiture ouverte. Si MG ne transmet rien après l'arrêt, l'alerte attend le relevé suivant.
+
+Le cache est lu toutes les 5 minutes pendant le trajet, et jusqu'à 4 heures après le relevé du départ.
+Ces lectures ne réveillent pas la voiture.
+
 ### Messages de MG
 
 Une tâche séparée lit la boîte de messages. Chaque message est enregistré une fois, reconnu par son
 identifiant. À la première lecture, les anciens rejoignent l'historique sans être notifiés. Ensuite,
 une alerte est notifiée même reçue en retard, un démarrage seulement s'il a moins de 30 minutes.
 
-Un démarrage avance la prochaine synchronisation et fixe l'heure de départ du trajet, sinon estimée.
+Un démarrage avance la prochaine synchronisation et date le départ du trajet. MG en envoie parfois
+plusieurs messages, d'identifiants différents : à 5 secondes ou moins d'un démarrage déjà connu, un autre
+est ignoré. Cette règle ne vaut pas pour les alarmes.
 
 ### Trajets et consommation
 
@@ -109,6 +122,12 @@ L'API ne fournit ni trajets ni consommation. Tout est **dérivé** de relevés r
 - un trajet est une hausse du kilométrage entre deux relevés ; ses horaires sont approximatifs, et l'écart
   possible est enregistré. MG capte un relevé au démarrage et le répète pendant la route : le départ est
   la date de ce relevé, pas celle de sa dernière lecture ;
+- si aucun démarrage n'est signalé et que le relevé précédent ne montre pas le moteur allumé, le départ est
+  **inconnu** (`start_unknown`), et affiché comme tel. Il l'est aussi quand la vitesse moyenne dépasserait
+  150 km/h, sauf si un démarrage signalé plus tôt l'explique ;
+- un redémarrage signalé sépare deux trajets, même si le moteur n'a jamais été vu éteint. Le relevé capté à
+  ce moment termine le premier : il donne le kilométrage de l'arrêt. Sans lui, ce kilométrage est inconnu
+  et les deux trajets restent comptés ensemble ;
 - un plein est une hausse de la jauge d'au moins 5 points depuis le dernier niveau connu ;
 - la consommation vient de la baisse de la jauge, au pas de 1 % (0,36 L pour 36 L). L'incertitude est
   calculée et affichée. Sous 3 points d'écart, aucune valeur n'est donnée. Pour un trajet, il n'y en a
