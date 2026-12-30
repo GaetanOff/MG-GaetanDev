@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import select
 
 from mgc.core.config import Settings
-from mgc.notifications.models import Event
+from mgc.notifications.models import Event, EventType
 from tests.conftest import running_app
 from tests.fake_gateway import MG3_STATUS, FakeGateway
 from tests.test_api import connect_account, login_live, run_command, services_of
@@ -54,6 +54,11 @@ class Car:
         async with services_of(self.client).sessions() as db:
             return list(await db.scalars(select(Event.title).order_by(Event.id)))
 
+    async def refuels(self) -> list[str]:
+        async with services_of(self.client).sessions() as db:
+            query = select(Event.body).where(Event.type == EventType.REFUEL).order_by(Event.id)
+            return list(await db.scalars(query))
+
     async def trips(self) -> list[float]:
         return [trip["distance_km"] for trip in (await self.client.get("/api/trips")).json()]
 
@@ -87,6 +92,12 @@ async def test_false_reading_raises_no_alert(car: Car) -> None:
         assert await car.shown() == REAL
     assert await car.alerts() == []
     assert await car.trips() == []
+
+
+async def test_true_low_levels_still_raise_alerts(car: Car) -> None:
+    """Les mêmes valeurs, au bon kilométrage : ce n'est plus un relevé faux."""
+    await car.poll(5, **FALSE_READING | {"mileage": MG3_STATUS["mileage"], "lockStatus": 1})
+    assert await car.alerts() == ["Carburant bas", "Pression de pneu basse"]
 
 
 async def test_false_reading_does_not_look_fresh(car: Car) -> None:
@@ -175,12 +186,67 @@ async def test_false_reference_leaves_no_trace_in_the_history(car: Car) -> None:
     assert stats["consumption"]["litres"] == 3.6
 
 
-async def test_refuel_is_seen_after_a_reading_without_gauge(car: Car) -> None:
-    await car.poll(10, fuelLevelPrc=40)
+@pytest.mark.parametrize("silent", [[38], [38, 57]])
+async def test_refuel_is_seen_across_readings_without_gauge(car: Car, silent: list[int]) -> None:
+    """Le 29 décembre 2026 : 72 %, puis un relevé sans jauge à l'arrivée, puis 100 %."""
+    await car.poll(10, fuelLevelPrc=72)
+    for minute in silent:
+        await car.poll(minute, mileage=22_000, fuelLevelPrc=0)
+    await car.poll(76, mileage=22_000, fuelLevelPrc=100)
+    await car.poll(90, mileage=22_000, fuelLevelPrc=100)
+    assert await car.refuels() == ["De 72 % à 100 %, soit environ 10 L."]
+
+
+async def test_missing_gauge_alone_is_not_a_refuel(car: Car) -> None:
+    await car.poll(10, fuelLevelPrc=72)
     await car.poll(20, fuelLevelPrc=0)
-    assert await car.alerts() == []
-    await car.poll(30, fuelLevelPrc=100)
-    assert await car.alerts() == ["Plein détecté"]
+    await car.poll(30, fuelLevelPrc=71)
+    assert await car.refuels() == []
+
+
+async def test_first_reading_without_gauge_is_not_a_refuel(
+    client: httpx.AsyncClient, gateway: FakeGateway
+) -> None:
+    gateway.status = MG3_STATUS | {"fuelLevelPrc": 0}
+    await connect_account(client)
+    car = Car(client, gateway)
+    await car.poll(10, fuelLevelPrc=100)
+    assert (await car.shown())[1] == 100
+    assert await car.refuels() == []
+
+
+async def test_refuel_during_a_trip_with_a_reading_without_gauge(car: Car) -> None:
+    await car.poll(10, engineStatus=1, mileage=21_770, fuelLevelPrc=70)
+    await car.poll(15, engineStatus=1, mileage=21_870, fuelLevelPrc=0)
+    await car.poll(20, engineStatus=1, mileage=21_970, fuelLevelPrc=100)
+    await car.poll(25, mileage=22_070, fuelLevelPrc=99)
+    (trip,) = (await car.client.get("/api/trips")).json()
+    assert (trip["distance_km"], trip["refuelled"], trip["consumption"]) == (40.0, True, None)
+    assert await car.refuels() == ["De 70 % à 100 %, soit environ 11 L."]
+
+
+async def test_gauge_of_a_false_reference_is_forgotten(car: Car) -> None:
+    await car.poll(10)
+    for minute in (60, 120, 180):
+        await car.poll(minute, **FALSE_READING)
+    await car.poll(190, fuelLevelPrc=0)
+    await car.poll(200)
+    assert await car.shown() == REAL
+    assert await car.refuels() == []
+
+
+async def test_gauge_of_a_false_first_reading_is_forgotten(
+    client: httpx.AsyncClient, gateway: FakeGateway
+) -> None:
+    """Rien ne l'a désignée comme fausse après coup : seul son kilométrage la trahit."""
+    gateway.status = MG3_STATUS | FALSE_READING
+    await connect_account(client)
+    car = Car(client, gateway)
+    for minute in (60, 120, 180):
+        await car.poll(minute, fuelLevelPrc=0)
+    await car.poll(190)
+    assert await car.shown() == REAL
+    assert await car.refuels() == []
 
 
 async def test_old_reference_does_not_come_back_days_later(car: Car) -> None:

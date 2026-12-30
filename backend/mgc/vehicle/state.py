@@ -180,7 +180,7 @@ async def _derive_history(
 ) -> None:
     if previous.fuel_pct is None:
         # Sans le dernier niveau connu, un plein fait entre-temps passerait inaperçu.
-        previous = replace(previous, fuel_pct=await _last_fuel(db, vehicle, previous.captured_at))
+        previous = replace(previous, fuel_pct=await _last_fuel(db, vehicle, previous))
     open_trip = await db.scalar(
         select(Trip)
         .where(Trip.vehicle_id == vehicle.id, Trip.is_open)
@@ -206,12 +206,14 @@ async def _derive_history(
         db.add(refuel_event(vehicle.id, previous, current, tank_l))
 
 
-async def _last_fuel(db: AsyncSession, vehicle: Vehicle, until: datetime) -> int | None:
+async def _last_fuel(db: AsyncSession, vehicle: Vehicle, until: Reading) -> int | None:
     fuel: int | None = await db.scalar(
         select(Snapshot.fuel_pct)
         .where(
             Snapshot.vehicle_id == vehicle.id,
-            Snapshot.captured_at <= until,
+            Snapshot.captured_at <= until.captured_at,
+            # Un compteur plus haut trahit une première référence fausse, jamais écartée.
+            Snapshot.odometer_km <= until.odometer_km,
             Snapshot.fuel_pct.is_not(None),
             ~Snapshot.discarded,
         )

@@ -109,7 +109,7 @@ L'API ne fournit ni trajets ni consommation. Tout est **dérivé** de relevés r
 - un trajet est une hausse du kilométrage entre deux relevés ; ses horaires sont approximatifs, et l'écart
   possible est enregistré. MG capte un relevé au démarrage et le répète pendant la route : le départ est
   la date de ce relevé, pas celle de sa dernière lecture ;
-- un plein est une hausse de la jauge d'au moins 5 points ;
+- un plein est une hausse de la jauge d'au moins 5 points depuis le dernier niveau connu ;
 - la consommation vient de la baisse de la jauge, au pas de 1 % (0,36 L pour 36 L). L'incertitude est
   calculée et affichée. Sous 3 points d'écart, aucune valeur n'est donnée. Pour un trajet, il n'y en a
   pas non plus si l'incertitude dépasse 1,5 L/100 km (moins de 24 km environ) : un cran de jauge y
