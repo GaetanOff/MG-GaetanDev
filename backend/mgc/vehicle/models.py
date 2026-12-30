@@ -42,9 +42,13 @@ class Vehicle(Base):
     unlocked_since: Mapped[datetime | None]
     unlocked_alert_sent: Mapped[bool] = mapped_column(default=False)
     active_alerts: Mapped[list[str]] = mapped_column(JSONB, default=list)
-    # Kilométrage invraisemblable en attente de confirmation, et nombre de relevés concordants.
+    # Kilométrage invraisemblable en attente de confirmation, date du dernier relevé compté et
+    # nombre de relevés concordants.
     suspect_odometer_km: Mapped[float | None]
+    suspect_captured_at: Mapped[datetime | None]
     suspect_readings: Mapped[int] = mapped_column(default=0, server_default="0")
+    # Dernier relevé de la référence remplacée. Sans clé étrangère : `snapshots` dépend déjà d'ici.
+    former_snapshot_id: Mapped[int | None] = mapped_column(BigInteger)
     last_message_id: Mapped[str | None] = mapped_column(String(64))
     messages_checked_at: Mapped[datetime | None]
 

@@ -272,19 +272,22 @@ class VehicleService:
         else:
             await self._store(status, live=True)
 
-    async def record_status(self, status: VehicleStatus) -> None:
-        """Enregistre un état reçu hors synchronisation, en réponse à une commande."""
-        await self._store(status, live=True)
+    async def record_status(self, status: VehicleStatus) -> bool:
+        """Enregistre un état reçu en réponse à une commande. Renvoie False s'il est faux."""
+        return await self._store(status, live=True)
 
-    async def _store(self, status: VehicleStatus, *, live: bool) -> None:
+    async def _store(self, status: VehicleStatus, *, live: bool) -> bool:
         now = self._clock()
         # Un relevé se compare au précédent : deux à la fois compteraient le même trajet deux fois.
         async with self._store_lock, self._sessions() as db:
             vehicle = await self.require_vehicle(db)
-            await ingest(db, vehicle, status, now=now, tank_l=self._settings.tank_capacity_l)
+            credible = await ingest(
+                db, vehicle, status, now=now, tank_l=self._settings.tank_capacity_l
+            )
             if live:
                 vehicle.last_live_at = now
             await db.commit()
+        return credible
 
     async def _record_success(self) -> None:
         self._failures = 0

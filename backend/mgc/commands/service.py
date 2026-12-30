@@ -239,8 +239,8 @@ class CommandService:
             else:
                 replied = True
                 if reply.status is not None:
-                    await self._vehicles.record_status(reply.status)
-                    if matches_expectation(command, reply.status):
+                    credible = await self._vehicles.record_status(reply.status)
+                    if credible and matches_expectation(command, reply.status):
                         await finish(CommandStatus.CONFIRMED)
                         return
             status = await self._verify(command, provider, sent_at=sent_at, replied=replied)
@@ -263,7 +263,7 @@ class CommandService:
     ) -> CommandStatus:
         """Relit l'état jusqu'à le voir changer.
 
-        MG renvoie parfois un état ancien : il ne prouve rien sur une commande plus récente.
+        MG renvoie parfois un état ancien ou faux : il ne prouve rien sur la commande.
         """
         if command.type is CommandType.FIND_CAR:
             return CommandStatus.RECEIVED if replied else CommandStatus.UNCONFIRMED
@@ -274,7 +274,8 @@ class CommandService:
                 status = await provider.read_live(user_initiated=True)
             except ProviderError:
                 continue
-            await self._vehicles.record_status(status)
+            if not await self._vehicles.record_status(status):
+                continue
             if status.captured_at < sent_at - _CLOCK_TOLERANCE:
                 observable = True
                 continue

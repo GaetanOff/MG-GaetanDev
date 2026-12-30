@@ -22,21 +22,26 @@ _VOLATILE = frozenset({"climate", "seat_heat_left", "seat_heat_right", "engine_r
 _VOLATILE_TTL = timedelta(minutes=20)
 _INACTIVE: tuple[Any, ...] = (False, "off")
 
-# Un kilométrage qui recule ou saute est d'abord tenu pour faux. S'il se répète, c'est la
-# référence qui était fausse.
+# Un kilométrage qui recule ou saute dénonce un relevé faux. Rien n'en est gardé : la jauge, les
+# pneus et le verrouillage y sont faux aussi. S'il se répète, c'est la référence qui était fausse.
 _MAX_SPEED_KMH = 200
 _JUMP_MARGIN_KM = 20
 _CONFIRMATIONS = 3
-# Une lecture au kilométrage faux a souvent des niveaux faux aussi.
-_DOUBTFUL = frozenset({"odometer_km", "fuel_pct", "fuel_range_km", "hybrid_battery_raw"})
+# MG répète un relevé faux pendant plusieurs minutes : seuls des relevés espacés se confirment.
+_CONFIRMATION_GAP = timedelta(hours=1)
+# Pendant ce délai, un relevé conforme à l'ancienne référence suffit à y revenir.
+_RETURN_WINDOW = timedelta(days=2)
 
 
 async def ingest(
     db: AsyncSession, vehicle: Vehicle, status: VehicleStatus, *, now: datetime, tank_l: float
-) -> None:
-    """Enregistre un relevé : historique, trajets, pleins et état consolidé."""
+) -> bool:
+    """Enregistre un relevé : historique, trajets, pleins et état consolidé.
+
+    Renvoie False s'il est tenu pour faux : il ne prouve alors rien sur la voiture.
+    """
     if vehicle.captured_at is not None and status.captured_at < vehicle.captured_at:
-        return
+        return True
     last = await db.scalar(
         select(Snapshot)
         .where(Snapshot.vehicle_id == vehicle.id)
@@ -44,25 +49,33 @@ async def ingest(
         .limit(1)
     )
     if last is not None and status.captured_at < last.captured_at:
-        return
+        return True
 
-    known = status.known_values()
     trusted = last is None or _is_plausible(last, status)
-    if status.odometer_km is None or not (trusted or _is_confirmed(vehicle, status.odometer_km)):
-        # Verrouillage, portes et moteur restent à jour : seuls les chiffres douteux sont écartés.
-        logger.warning("odometer_implausible")
-        merge_state(
-            vehicle, {k: v for k, v in known.items() if k not in _DOUBTFUL}, status.captured_at
+    if not trusted and (former := await _former_reference(db, vehicle, status)) is not None:
+        logger.warning("odometer_reference_restored")
+        last, trusted = former, True
+        vehicle.former_snapshot_id = None
+    if status.odometer_km is None or not (trusted or _is_confirmed(vehicle, status)):
+        logger.warning(
+            "odometer_implausible",
+            extra={
+                "odometer_km": status.odometer_km,
+                "reference_km": last.odometer_km if last else None,
+                "captured_at": status.captured_at.isoformat(),
+            },
         )
-        return
-    vehicle.suspect_odometer_km, vehicle.suspect_readings = None, 0
+        return False
+    vehicle.suspect_odometer_km = vehicle.suspect_captured_at = None
+    vehicle.suspect_readings = 0
+    known = status.known_values()
     if (
         last is not None
         and last.captured_at == status.captured_at
         and all(last.data.get(key) == value for key, value in known.items())
     ):
         last.last_seen_at = now
-        return
+        return True
 
     snapshot = Snapshot(
         vehicle_id=vehicle.id,
@@ -77,9 +90,10 @@ async def ingest(
     )
     db.add(snapshot)
     merge_state(vehicle, known, status.captured_at)
-    if not trusted:
+    if last is not None and not trusted:
         # Nouvelle référence : l'écart avec l'ancienne n'est pas un trajet.
         logger.warning("odometer_reference_replaced")
+        vehicle.former_snapshot_id = last.id if await _is_established(db, last) else None
         await db.execute(
             update(Trip).where(Trip.vehicle_id == vehicle.id, Trip.is_open).values(is_open=False)
         )
@@ -88,22 +102,56 @@ async def ingest(
             db, vehicle, Reading.from_snapshot(last), Reading.from_snapshot(snapshot), tank_l
         )
     await db.flush()
+    return True
 
 
 def _is_plausible(last: Snapshot, status: VehicleStatus) -> bool:
+    return _is_reachable(last.odometer_km, last.captured_at, status)
+
+
+def _is_reachable(from_km: float, since: datetime, status: VehicleStatus) -> bool:
     if status.odometer_km is None:
         return False
-    hours = (status.captured_at - last.captured_at).total_seconds() / 3600
-    driven = status.odometer_km - last.odometer_km
-    return 0 <= driven <= _JUMP_MARGIN_KM + hours * _MAX_SPEED_KMH
+    hours = (status.captured_at - since).total_seconds() / 3600
+    return 0 <= status.odometer_km - from_km <= _JUMP_MARGIN_KM + hours * _MAX_SPEED_KMH
 
 
-def _is_confirmed(vehicle: Vehicle, odometer_km: float) -> bool:
-    suspect = vehicle.suspect_odometer_km
-    agrees = suspect is not None and abs(odometer_km - suspect) <= _JUMP_MARGIN_KM * 5
-    vehicle.suspect_readings = (vehicle.suspect_readings or 0) + 1 if agrees else 1
-    vehicle.suspect_odometer_km = odometer_km
+def _is_confirmed(vehicle: Vehicle, status: VehicleStatus) -> bool:
+    """Compte les relevés suspects qui concordent. Relire le même ne prouve rien."""
+    suspect_km, counted_at = vehicle.suspect_odometer_km, vehicle.suspect_captured_at
+    if (
+        suspect_km is not None
+        and counted_at is not None
+        and _is_reachable(suspect_km, counted_at, status)
+    ):
+        if status.captured_at - counted_at < _CONFIRMATION_GAP:
+            return False
+        vehicle.suspect_readings += 1
+    else:
+        vehicle.suspect_readings = 1
+    vehicle.suspect_odometer_km = status.odometer_km
+    vehicle.suspect_captured_at = status.captured_at
     return vehicle.suspect_readings >= _CONFIRMATIONS
+
+
+async def _former_reference(
+    db: AsyncSession, vehicle: Vehicle, status: VehicleStatus
+) -> Snapshot | None:
+    """Dernier relevé de l'ancienne référence, si celui-ci lui fait suite."""
+    if vehicle.former_snapshot_id is None:
+        return None
+    former = await db.get(Snapshot, vehicle.former_snapshot_id)
+    if former is None or status.captured_at - former.last_seen_at > _RETURN_WINDOW:
+        return None
+    return former if _is_plausible(former, status) else None
+
+
+async def _is_established(db: AsyncSession, last: Snapshot) -> bool:
+    """Une toute première lecture n'a rien prouvé : on n'y revient pas."""
+    earlier = select(Snapshot.id).where(
+        Snapshot.vehicle_id == last.vehicle_id, Snapshot.captured_at < last.captured_at
+    )
+    return await db.scalar(earlier.limit(1)) is not None
 
 
 async def _derive_history(

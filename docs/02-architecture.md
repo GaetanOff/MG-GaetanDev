@@ -84,9 +84,13 @@ La lecture du cache est partielle : elle ne contient pas les portes. Chaque cham
 date d'observation, et une lecture partielle n'efface jamais une valeur connue. L'interface date les
 portes séparément.
 
-Un kilométrage qui recule, ou saute plus vite qu'une voiture ne roule, est tenu pour faux : il n'est
-pas enregistré, mais le verrouillage et les portes restent à jour. S'il se répète trois fois, il devient
-la nouvelle référence.
+Un kilométrage qui recule, ou saute plus vite qu'une voiture ne roule, dénonce un relevé faux. Il est
+écarté en entier, car la jauge, les pneus et le verrouillage y sont faux aussi : il ne change pas
+l'affichage, ne déclenche aucune alerte et ne confirme aucune commande.
+
+Si trois relevés écartés concordent, à une heure d'intervalle au moins, c'est la référence qui était
+fausse : le dernier la remplace. Relire le même relevé ne compte pas. Pendant deux jours, un seul relevé
+conforme à l'ancienne référence suffit à y revenir.
 
 ### Messages de MG
 

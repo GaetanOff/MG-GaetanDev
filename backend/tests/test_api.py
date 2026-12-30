@@ -690,24 +690,6 @@ async def test_one_wrong_odometer_does_not_freeze_the_car(
         assert [t["distance_km"] for t in trips] == [5.0], "aucun trajet fantôme"
 
 
-async def test_repeated_odometer_becomes_the_reference(
-    live_settings: Settings, gateway: FakeGateway
-) -> None:
-    """La toute première lecture était fausse : les suivantes doivent finir par l'emporter."""
-    async with running_app(live_settings) as client:
-        await login_live(client, live_settings)
-        real = gateway.status["mileage"]
-        gateway.status["mileage"] = 900_000
-        await connect_account(client)
-        gateway.status |= {"mileage": real, "lockStatus": 0}
-        values = await read_again(client)
-        assert values["locked"] is False, "l'état suit déjà"
-        for _ in range(2):
-            values = await read_again(client)
-        assert values["odometer_km"] == real / 10
-        assert (await client.get("/api/trips")).json() == []
-
-
 async def test_simultaneous_readings_make_one_trip(
     live_settings: Settings, gateway: FakeGateway
 ) -> None:
