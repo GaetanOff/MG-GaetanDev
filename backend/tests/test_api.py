@@ -183,6 +183,8 @@ async def test_journal_pages_lose_nothing(demo_settings: Settings, size: int) ->
     """Un plein porte la date exacte du trajet où il est détecté."""
     async with running_app(demo_settings) as client:
         await send(client, "POST", "/api/auth/demo")
+        # Relevée ici : la tâche de fond l'ajouterait sinon entre deux lectures du journal.
+        await services_of(client).messages.check()
         async with services_of(client).sessions() as db:
             trips = list(await db.scalars(select(Trip).order_by(Trip.ended_at.desc()).limit(6)))
             for trip in trips:
