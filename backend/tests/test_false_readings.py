@@ -149,11 +149,38 @@ async def test_old_reference_comes_back_at_once(car: Car) -> None:
     await car.poll(190, mileage=21_720)
     assert await car.shown() == (REAL_KM + 5, *REAL[1:])
     assert await car.trips() == [5.0], "le trajet fait entre-temps est compté"
+    stats = (await car.client.get("/api/stats")).json()
+    assert [point["km"] for point in stats["odometer"]] == [REAL_KM + 5]
 
     # Le relevé faux est de nouveau suspect.
     await car.poll(200, mileage=21_720, captured=200)
     await car.poll(210, **FALSE_READING)
     assert await car.shown() == (REAL_KM + 5, *REAL[1:])
+
+
+async def test_false_reference_leaves_no_trace_in_the_history(car: Car) -> None:
+    """Le relevé faux avance aussi : son trajet et son plein sont faux."""
+    await car.poll(10)
+    for minute in (60, 120, 180):
+        await car.poll(minute, **FALSE_READING)
+    await car.poll(200, **FALSE_READING | {"mileage": 900_640, "fuelLevelPrc": 70})
+    assert await car.trips() == [64.0]
+    assert "Plein détecté" in await car.alerts()
+
+    await car.poll(210, mileage=22_670, fuelLevelPrc=66)
+    assert await car.trips() == [100.0]
+    assert "Plein détecté" not in await car.alerts()
+    stats = (await car.client.get("/api/stats")).json()
+    assert stats["consumption"]["value"] == 3.6  # 10 % de 36 L sur 100 km
+    assert stats["consumption"]["litres"] == 3.6
+
+
+async def test_refuel_is_seen_after_a_reading_without_gauge(car: Car) -> None:
+    await car.poll(10, fuelLevelPrc=40)
+    await car.poll(20, fuelLevelPrc=0)
+    assert await car.alerts() == []
+    await car.poll(30, fuelLevelPrc=100)
+    assert await car.alerts() == ["Plein détecté"]
 
 
 async def test_old_reference_does_not_come_back_days_later(car: Car) -> None:

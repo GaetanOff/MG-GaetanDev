@@ -56,12 +56,14 @@ def track(open_trip: Trip | None, previous: Reading, current: Reading) -> Trip |
         return None
 
     created: Trip | None = None
+    # MG répète le relevé capté au démarrage tant que la voiture roule : sa date est le départ.
+    left_at = previous.captured_at if previous.engine_running else previous.last_seen_at
     if open_trip is None or not _continues(open_trip, current):
         if open_trip is not None:
             open_trip.is_open = False
         open_trip = created = Trip(
             journey_id=current.journey_id,
-            started_at=min(previous.last_seen_at, current.captured_at),
+            started_at=min(left_at, current.captured_at),
             start_odometer_km=previous.odometer_km,
             fuel_start_pct=previous.fuel_pct,
             refuelled=False,

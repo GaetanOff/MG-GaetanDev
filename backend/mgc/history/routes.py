@@ -117,12 +117,18 @@ async def read_stats(
     rows = (
         await db.execute(
             select(Snapshot.captured_at, Snapshot.odometer_km, Snapshot.fuel_pct)
-            .where(Snapshot.vehicle_id == vehicle.id, Snapshot.captured_at >= since)
+            .where(
+                Snapshot.vehicle_id == vehicle.id,
+                Snapshot.captured_at >= since,
+                ~Snapshot.discarded,
+            )
             .order_by(Snapshot.captured_at, Snapshot.id)
         )
     ).all()
     collecting_since = await db.scalar(
-        select(func.min(Snapshot.captured_at)).where(Snapshot.vehicle_id == vehicle.id)
+        select(func.min(Snapshot.captured_at)).where(
+            Snapshot.vehicle_id == vehicle.id, ~Snapshot.discarded
+        )
     )
     fuel = [FuelPoint(at=at, odometer_km=km, fuel_pct=pct) for at, km, pct in rows if pct]
 

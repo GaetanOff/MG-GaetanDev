@@ -86,11 +86,13 @@ portes séparément.
 
 Un kilométrage qui recule, ou saute plus vite qu'une voiture ne roule, dénonce un relevé faux. Il est
 écarté en entier, car la jauge, les pneus et le verrouillage y sont faux aussi : il ne change pas
-l'affichage, ne déclenche aucune alerte et ne confirme aucune commande.
+l'affichage, ne déclenche aucune alerte et ne confirme aucune commande. Les sept relevés faux de
+décembre 2026 valaient 64 ou 128 fois le vrai kilométrage : MG décale le message, souvent au démarrage.
 
 Si trois relevés écartés concordent, à une heure d'intervalle au moins, c'est la référence qui était
 fausse : le dernier la remplace. Relire le même relevé ne compte pas. Pendant deux jours, un seul relevé
-conforme à l'ancienne référence suffit à y revenir.
+conforme à l'ancienne référence suffit à y revenir. Les relevés faux acceptés entre-temps restent en
+base, marqués `discarded` et ignorés partout ; les trajets et les pleins qui en venaient sont supprimés.
 
 ### Messages de MG
 
@@ -105,7 +107,8 @@ Un démarrage avance la prochaine synchronisation et fixe l'heure de départ du 
 L'API ne fournit ni trajets ni consommation. Tout est **dérivé** de relevés réels :
 
 - un trajet est une hausse du kilométrage entre deux relevés ; ses horaires sont approximatifs, et l'écart
-  possible est enregistré ;
+  possible est enregistré. MG capte un relevé au démarrage et le répète pendant la route : le départ est
+  la date de ce relevé, pas celle de sa dernière lecture ;
 - un plein est une hausse de la jauge d'au moins 5 points ;
 - la consommation vient de la baisse de la jauge, au pas de 1 % (0,36 L pour 36 L). L'incertitude est
   calculée et affichée. Sous 3 points d'écart, aucune valeur n'est donnée. Pour un trajet, il n'y en a

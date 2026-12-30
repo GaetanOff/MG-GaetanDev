@@ -54,6 +54,13 @@ def test_trip_starts_at_last_known_parked_moment() -> None:
     assert trip.is_open is False
 
 
+def test_trip_starts_when_the_engine_does() -> None:
+    """MG capte un relevé au démarrage, puis le répète pendant tout le trajet."""
+    trip = track(None, reading(0, 100, running=True, seen=50), reading(51, 145))
+    assert trip is not None
+    assert trip.started_at == START
+
+
 def test_moving_readings_extend_the_same_trip() -> None:
     first = track(None, reading(0, 100), reading(5, 104, running=True))
     assert first is not None

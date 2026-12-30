@@ -38,7 +38,7 @@ async def _recreate_database(name: str) -> str:
     return make_url(TEST_SERVER).set(database=name).render_as_string(hide_password=False)
 
 
-async def fresh_database(name: str) -> str:
+async def fresh_database(name: str, revision: str = "head") -> str:
     """Base vide, construite par les migrations : elles sont donc testées à chaque passage."""
     import asyncio
 
@@ -47,7 +47,7 @@ async def fresh_database(name: str) -> str:
     previous = os.environ.get("DATABASE_URL")
     os.environ["DATABASE_URL"] = url
     try:
-        await asyncio.to_thread(alembic.upgrade, alembic_config(), "head")
+        await asyncio.to_thread(alembic.upgrade, alembic_config(), revision)
     finally:
         config.get_settings.cache_clear()
         if previous is None:

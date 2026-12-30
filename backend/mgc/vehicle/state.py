@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.history.models import Trip
@@ -44,7 +45,7 @@ async def ingest(
         return True
     last = await db.scalar(
         select(Snapshot)
-        .where(Snapshot.vehicle_id == vehicle.id)
+        .where(Snapshot.vehicle_id == vehicle.id, ~Snapshot.discarded)
         .order_by(Snapshot.captured_at.desc(), Snapshot.id.desc())
         .limit(1)
     )
@@ -54,6 +55,7 @@ async def ingest(
     trusted = last is None or _is_plausible(last, status)
     if not trusted and (former := await _former_reference(db, vehicle, status)) is not None:
         logger.warning("odometer_reference_restored")
+        await _discard_since(db, vehicle, former.captured_at)
         last, trusted = former, True
         vehicle.former_snapshot_id = None
     if status.odometer_km is None or not (trusted or _is_confirmed(vehicle, status)):
@@ -149,14 +151,36 @@ async def _former_reference(
 async def _is_established(db: AsyncSession, last: Snapshot) -> bool:
     """Une toute première lecture n'a rien prouvé : on n'y revient pas."""
     earlier = select(Snapshot.id).where(
-        Snapshot.vehicle_id == last.vehicle_id, Snapshot.captured_at < last.captured_at
+        Snapshot.vehicle_id == last.vehicle_id,
+        Snapshot.captured_at < last.captured_at,
+        ~Snapshot.discarded,
     )
     return await db.scalar(earlier.limit(1)) is not None
+
+
+async def _discard_since(db: AsyncSession, vehicle: Vehicle, since: datetime) -> None:
+    """La référence était fausse depuis cette date : ses relevés, et tout ce qui en découle."""
+    await db.execute(
+        update(Snapshot)
+        .where(Snapshot.vehicle_id == vehicle.id, Snapshot.captured_at > since)
+        .values(discarded=True)
+    )
+    await db.execute(delete(Trip).where(Trip.vehicle_id == vehicle.id, Trip.ended_at > since))
+    await db.execute(
+        delete(Event).where(
+            Event.vehicle_id == vehicle.id,
+            Event.type == EventType.REFUEL,
+            Event.occurred_at > since,
+        )
+    )
 
 
 async def _derive_history(
     db: AsyncSession, vehicle: Vehicle, previous: Reading, current: Reading, tank_l: float
 ) -> None:
+    if previous.fuel_pct is None:
+        # Sans le dernier niveau connu, un plein fait entre-temps passerait inaperçu.
+        previous = replace(previous, fuel_pct=await _last_fuel(db, vehicle, previous.captured_at))
     open_trip = await db.scalar(
         select(Trip)
         .where(Trip.vehicle_id == vehicle.id, Trip.is_open)
@@ -171,7 +195,8 @@ async def _derive_history(
             select(func.min(Event.occurred_at)).where(
                 Event.vehicle_id == vehicle.id,
                 Event.type == EventType.VEHICLE_START,
-                Event.occurred_at > previous.captured_at,
+                # MG date le démarrage et le relevé qu'il provoque de la même seconde.
+                Event.occurred_at >= previous.captured_at,
                 Event.occurred_at < current.captured_at,
             )
         )
@@ -179,6 +204,21 @@ async def _derive_history(
         db.add(created)
     if refuelled_between(previous, current):
         db.add(refuel_event(vehicle.id, previous, current, tank_l))
+
+
+async def _last_fuel(db: AsyncSession, vehicle: Vehicle, until: datetime) -> int | None:
+    fuel: int | None = await db.scalar(
+        select(Snapshot.fuel_pct)
+        .where(
+            Snapshot.vehicle_id == vehicle.id,
+            Snapshot.captured_at <= until,
+            Snapshot.fuel_pct.is_not(None),
+            ~Snapshot.discarded,
+        )
+        .order_by(Snapshot.captured_at.desc(), Snapshot.id.desc())
+        .limit(1)
+    )
+    return fuel
 
 
 def refuel_event(vehicle_id: int, previous: Reading, current: Reading, tank_l: float) -> Event:

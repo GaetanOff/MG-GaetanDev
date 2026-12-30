@@ -69,3 +69,5 @@ class Snapshot(Base):
     fuel_range_km: Mapped[float | None]
     journey_id: Mapped[int | None] = mapped_column(BigInteger)
     data: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # Relevé reconnu faux après coup : gardé tel que reçu, mais ignoré partout.
+    discarded: Mapped[bool] = mapped_column(default=False, server_default="false")
