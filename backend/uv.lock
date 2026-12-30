@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -963,7 +963,7 @@ name = "librt"
 version = "0.17.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "mypy-extensions" },
+    { name = "mypy-extensions", marker = "platform_python_implementation != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ed/82/9b31a8cd0fe33fde43132f43d2dab766976afc0d3d0763ea6082c4385b22/librt-0.17.0.tar.gz", hash = "sha256:fd18d1f708f78577556a7d76505048b9e3ad6ff61b8d9c91616a5a3f1e6c770b", size = 240190, upload-time = "2026-11-19T14:10:49.327Z" }
 wheels = [
@@ -1197,7 +1197,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.11" },
     { name = "pydantic-settings", specifier = ">=2.10" },
     { name = "pywebpush", specifier = ">=2.0" },
-    { name = "saic-ismart-client-ng", specifier = "==0.16.2" },
+    { name = "saic-ismart-client-ng", specifier = "==0.17.0" },
     { name = "segno", specifier = ">=1.6.6" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.43" },
     { name = "tzdata", specifier = ">=2025.2" },
@@ -1844,7 +1844,7 @@ wheels = [
 
 [[package]]
 name = "saic-ismart-client-ng"
-version = "0.16.2"
+version = "0.17.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "dacite" },
@@ -1852,9 +1852,9 @@ dependencies = [
     { name = "pycryptodome" },
     { name = "tenacity" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7a/8c/5daaa15cc5aac52b10544a7428fb77523eb4c4459bc0045000587138c49b/saic_ismart_client_ng-0.16.2.tar.gz", hash = "sha256:a20e2f76d169b3c1ae03c909bcb43829a7b6273bdd72fe2db4e9888e21a0d17c", size = 26694, upload-time = "2026-12-13T10:17:42.889Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/dd/27/5868addb2cb787c0780d0f2967a6c6f1aae4057252c96702d9b5fe6acbe9/saic_ismart_client_ng-0.17.0.tar.gz", hash = "sha256:60f80c357ccbec8d28e222d47fce0e313977740880f5bdb38219677b58b0f5d4", size = 30132, upload-time = "2026-12-28T18:52:37.189Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dc/6c/cd1cc5a117e8688e8dcfc89ac22d9b76cc6029b1b6377aaf5d6cded33a93/saic_ismart_client_ng-0.16.2-py3-none-any.whl", hash = "sha256:1bd551f885d367808ec33c10b202738a17037ddb0dd2fafd47b92149a6a6fcbb", size = 36162, upload-time = "2026-12-13T10:17:43.755Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/09/ba63f57361e614cf7baecfe77b23d3c8931d2de90d29c4bc3f7b8f14593b/saic_ismart_client_ng-0.17.0-py3-none-any.whl", hash = "sha256:1955cf84b0b0cbe296b6b6e72e81bf260d8b8729947b29f6e6e1ab32fc99fe9f", size = 39142, upload-time = "2026-12-28T18:52:36.254Z" },
 ]
 
 [[package]]

@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mgc.cli import _redacted
 from mgc.providers.base import (
     CommandBusy,
     CommandRejected,
@@ -27,7 +28,7 @@ from mgc.vehicle.domain import (
     VehicleCommand,
     matches_expectation,
 )
-from tests.fake_gateway import PASSWORD, USERNAME, FakeGateway
+from tests.fake_gateway import PASSWORD, USERNAME, VIN, FakeGateway
 
 
 class Clock:
@@ -139,6 +140,23 @@ async def test_user_action_takes_the_session_back(
     assert reply.status is not None
     assert reply.status.locked is False
     assert len(gateway.commands) == 1, "la commande n'est transmise qu'une fois"
+
+
+async def test_probe_shows_no_private_data(
+    gateway: FakeGateway, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le client garde aussi la réponse brute du cache, avec des champs qu'il ne connaît pas."""
+    cached = gateway._cached() | {"ownerPhone": "+33600000000", "carVin": VIN}
+    monkeypatch.setattr(gateway, "_cached", lambda: cached)
+    provider = make_provider(gateway, clock)
+    reply = await provider._session.call(
+        lambda api: api.get_vehicle_status_cached(VIN), user_initiated=True
+    )
+    await provider.close()
+    shown = _redacted(reply)
+    assert shown["basicVehicleStatus"]["mileage"] == gateway.status["mileage"]
+    for secret in ("+33600000000", VIN, str(gateway.position["latitude"])):
+        assert secret not in str(shown)
 
 
 async def test_wrong_password_stops_everything(gateway: FakeGateway, clock: Clock) -> None:

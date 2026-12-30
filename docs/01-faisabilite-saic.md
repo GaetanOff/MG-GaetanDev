@@ -9,6 +9,9 @@ Cette étude explique sur quoi elle repose. Les niveaux de preuve ci-dessous son
 cet essai. Sur une autre voiture, la commande `mgc saic-probe` (voir la fin de ce document) montre ce
 qu'elle transmet, en lecture seule.
 
+Le client Python embarqué est aujourd'hui en version **0.17.0**, relue le 30 décembre 2026. Rien n'y change
+dans ce qui est envoyé à MG ou à la voiture.
+
 ## Conclusion
 
 Le projet est faisable. Votre voiture fait partie des mieux documentées : `saic_ismart` a été écrit par
@@ -34,7 +37,8 @@ un propriétaire de MG3 Hybrid européenne, et un second relevé complet de MG3 
 | Lunette arrière | Non proposé | Essayé sur votre voiture : ne fonctionne pas |
 | Appel lumineux et sonore | Oui | Essayé sur votre voiture |
 | Alertes d'anomalie | Oui | Un propriétaire : défaut de capteur de pneus |
-| Alertes de démarrage, d'alarme, de déplacement | Exposées par l'API | Aucun retour sur MG3 |
+| Démarrages | Oui | Reçus de votre voiture, parfois en double |
+| Alertes d'alarme, de déplacement | Exposées par l'API | Aucun retour sur MG3 |
 
 ## Accès à l'API
 
@@ -89,8 +93,9 @@ voiture. Un propriétaire de MG3 Hybrid+ a reçu des alertes de batterie faible 
 répétées. La passerelle MQTT limite le réveil d'une voiture garée à **une fois par jour** et prévient
 qu'une valeur plus basse peut affecter la batterie.
 
-MG Companion suit cette règle : lecture du cache toutes les 15 min, réveil au plus une fois par jour,
-jamais si la batterie 12 V est sous 12,2 V, et délai minimal de 2 min entre deux actualisations manuelles.
+MG Companion suit cette règle : lecture du cache toutes les 15 min, ou 5 min pendant un trajet, sans jamais
+réveiller la voiture. Le réveil a lieu au plus une fois par jour, jamais si la batterie 12 V est sous
+12,2 V. Deux actualisations manuelles sont espacées d'au moins 2 min.
 
 ## Particularités de la MG3 Hybrid+
 
@@ -185,11 +190,15 @@ les messages comme lus ni les supprimer : ils restent visibles dans l'applicatio
   présenté comme une alerte, avec le titre de MG, en anglais. Rien n'est ignoré en silence.
 - MG n'envoie que les alertes activées sur le compte : anomalie (0), déplacement (1), zone (2),
   démarrage (3). **Réglages > Activer chez MG** active les trois utiles, sans toucher aux autres.
-- L'heure des messages est en heure d'Europe centrale, sans indication de fuseau.
+- L'heure des messages est en heure d'Europe centrale, sans indication de fuseau. La passerelle MQTT
+  [fait de même](https://github.com/SAIC-iSmart-API/saic-python-mqtt-gateway/commit/d06430d1) depuis
+  décembre 2026.
+- D'après les auteurs du client, MG ne commence à envoyer certains messages que lorsqu'une alerte passe
+  d'éteinte à allumée ([PR 85](https://github.com/SAIC-iSmart-API/saic-python-client-ng/pull/85)). Si une
+  alerte activée n'arrive jamais, décochez-la puis recochez-la dans l'application officielle.
 
-**Incertitude sur MG3.** L'auteur de l'application Homey cite la MG S6, la MG S5, la MG4 et la HS
-rechargeable comme envoyant les démarrages, pas la MG3. Aucun témoignage n'a été trouvé sur une alarme
-antivol. Le plus sûr est de comparer avec ce que l'application officielle vous envoie.
+**Sur MG3.** Votre voiture envoie bien les démarrages, constaté en décembre 2026. Aucun témoignage n'a été
+trouvé sur une alarme antivol. Le plus sûr est de comparer avec ce que l'application officielle vous envoie.
 
 **Limites.** Le délai est d'environ une minute, en plus de celui de MG. Quand l'application officielle
 reprend la session, les alertes attendent jusqu'à 15 minutes : elles arrivent ensuite, avec leur heure.
