@@ -84,6 +84,11 @@ La lecture du cache est partielle : elle ne contient pas les portes. Chaque cham
 date d'observation, et une lecture partielle n'efface jamais une valeur connue. L'interface date les
 portes séparément.
 
+Après une lecture directe, le cache de MG reprend parfois sa date avec l'état d'avant. À la même seconde,
+la lecture directe l'emporte donc, et le cache ne donne que les champs qui lui manquaient. Dès une seconde
+d'écart, le relevé le plus récent gagne : MG répète le même pendant des heures, et un vrai changement
+écarté une fois le resterait.
+
 Un kilométrage qui recule, ou saute plus vite qu'une voiture ne roule, dénonce un relevé faux. Il est
 écarté en entier, car la jauge, les pneus et le verrouillage y sont faux aussi : il ne change pas
 l'affichage, ne déclenche aucune alerte et ne confirme aucune commande. Les sept relevés faux de

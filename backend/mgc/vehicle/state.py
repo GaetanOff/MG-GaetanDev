@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mgc.history.models import Trip
 from mgc.history.trips import START_TOLERANCE, Reading, refuelled_between, track
 from mgc.notifications.models import Event, EventType
-from mgc.vehicle.domain import VehicleStatus
+from mgc.vehicle.domain import ReadSource, VehicleStatus
 from mgc.vehicle.models import Snapshot, Vehicle
 
 logger = logging.getLogger(__name__)
@@ -70,14 +70,13 @@ async def ingest(
         return False
     vehicle.suspect_odometer_km = vehicle.suspect_captured_at = None
     vehicle.suspect_readings = 0
+    if last is not None and last.captured_at == status.captured_at:
+        if last.source == ReadSource.LIVE and status.source is ReadSource.CACHE:
+            status = _complete(last, status)
+        if all(last.data.get(key) == value for key, value in status.known_values().items()):
+            last.last_seen_at = now
+            return True
     known = status.known_values()
-    if (
-        last is not None
-        and last.captured_at == status.captured_at
-        and all(last.data.get(key) == value for key, value in known.items())
-    ):
-        last.last_seen_at = now
-        return True
 
     snapshot = Snapshot(
         vehicle_id=vehicle.id,
@@ -90,7 +89,6 @@ async def ingest(
         journey_id=status.journey_id,
         data=known,
     )
-    db.add(snapshot)
     merge_state(vehicle, known, status.captured_at)
     if last is not None and not trusted:
         # Nouvelle référence : l'écart avec l'ancienne n'est pas un trajet.
@@ -103,8 +101,23 @@ async def ingest(
         await _derive_history(
             db, vehicle, Reading.from_snapshot(last), Reading.from_snapshot(snapshot), tank_l
         )
+    # Ajouté à la fin : l'historique se déduit des seuls relevés d'avant, parfois de même date.
+    db.add(snapshot)
     await db.flush()
     return True
+
+
+def _complete(live: Snapshot, cached: VehicleStatus) -> VehicleStatus:
+    """Lecture directe complétée par le cache daté de la même seconde.
+
+    Le cache peut garder l'état d'avant : il ne donne que ce que la voiture n'a pas répondu. À une
+    seconde d'écart, il l'emporte : MG répète un relevé pendant des heures, un vrai changement
+    écarté une fois le resterait.
+    """
+    return VehicleStatus.model_validate(
+        {**cached.known_values(), **live.data}
+        | {"captured_at": live.captured_at, "source": ReadSource.LIVE}
+    )
 
 
 def _is_plausible(last: Snapshot, status: VehicleStatus) -> bool:

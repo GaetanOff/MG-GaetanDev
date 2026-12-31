@@ -8,10 +8,11 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from mgc.core.config import Settings
 from mgc.notifications.models import Event, EventType
+from mgc.vehicle.models import Snapshot
 from tests.conftest import running_app
 from tests.fake_gateway import MG3_STATUS, FakeGateway
 from tests.test_api import connect_account, login_live, run_command, services_of
@@ -43,6 +44,7 @@ class Car:
         now = self.at(minute)
         self._vehicles._clock = self._messages._clock = lambda: now
         self._vehicles.provider._clock = lambda: now  # type: ignore[union-attr]
+        self._gateway.clock = now.timestamp
 
     async def poll(self, minute: float, *, captured: float | None = None, **raw: Any) -> timedelta:
         """Passage à `minute`. `captured` : minute du relevé, si MG en répète un ancien.
@@ -55,6 +57,17 @@ class Car:
             self.at(minute if captured is None else captured).timestamp()
         )
         return await self._vehicles.tick()
+
+    async def read_live(self, minute: float, **raw: Any) -> None:
+        """Lecture directe à `minute`. `raw` : réponse de la voiture, là où le cache se trompe."""
+        self._set_clock(minute)
+        self._gateway.stale_live = (0, raw)
+        await self._vehicles.sync(live=True, user_initiated=True)
+        self._gateway.stale_live = None
+
+    async def snapshots(self) -> int:
+        async with services_of(self.client).sessions() as db:
+            return await db.scalar(select(func.count()).select_from(Snapshot)) or 0
 
     async def start(self, *minutes: float, received: float | None = None) -> None:
         """MG signale des démarrages, lus ensemble à la minute `received`."""
@@ -285,3 +298,45 @@ async def test_false_reply_does_not_confirm_a_command(car: Car, gateway: FakeGat
     command = await run_command(car.client, "unlock")
     assert command["status"] == "received"
     assert await car.shown() == REAL
+
+
+# Lecture directe et cache datés de la même seconde
+
+
+async def test_live_reading_wins_over_the_cache_of_the_same_second(car: Car) -> None:
+    """Le 24 décembre 2026 : verrouillage confirmé à 14:46:55, effacé par le cache."""
+    await car.poll(10, lockStatus=0)
+    await car.read_live(20, lockStatus=1)
+    assert (await car.shown())[2] is True
+    for minute in (21, 26, 31, 36):
+        await car.poll(minute, captured=20, lockStatus=0)
+        assert (await car.shown())[2] is True
+
+    # Un relevé plus récent, même d'une seconde, garde la main : le changement peut être vrai.
+    await car.poll(40, captured=20 + 1 / 60, lockStatus=0)
+    assert (await car.shown())[2] is False
+
+
+async def test_cache_of_the_same_second_only_fills_the_gaps(car: Car) -> None:
+    """La lecture directe n'avait pas la jauge. Le cache la donne, une seule fois."""
+    await car.poll(10, fuelLevelPrc=40)
+    await car.read_live(20, fuelLevelPrc=0, lockStatus=1)
+    before = await car.snapshots()
+    for minute in (21, 26, 31, 36):
+        await car.poll(minute, captured=20, fuelLevelPrc=90, lockStatus=0)
+        assert (await car.shown())[1:3] == (90, True)
+    assert await car.snapshots() == before + 1, "relire le même relevé n'ajoute rien"
+    assert len(await car.refuels()) == 1, "le plein est vu, et compté une fois"
+
+
+async def test_false_cache_of_the_same_second_fills_nothing(car: Car) -> None:
+    await car.read_live(20, fuelLevelPrc=0)
+    await car.poll(21, captured=20, **FALSE_READING)
+    assert await car.shown() == REAL
+
+
+async def test_live_reading_replaces_the_cache_of_the_same_second(car: Car) -> None:
+    """Dans l'autre sens, la lecture directe corrige le cache déjà lu."""
+    await car.poll(20, lockStatus=0)
+    await car.read_live(20, lockStatus=1)
+    assert (await car.shown())[2] is True
