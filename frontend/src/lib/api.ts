@@ -113,6 +113,8 @@ export interface Vehicle {
   values: VehicleValues
   doors_observed_at: string | null
   locked_observed_at: string | null
+  /** La voiture a roulé depuis, sans que le GPS donne une nouvelle position. */
+  position_unconfirmed: boolean
   commands: CommandCapability[]
 }
 

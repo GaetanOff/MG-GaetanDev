@@ -89,6 +89,13 @@ la lecture directe l'emporte donc, et le cache ne donne que les champs qui lui m
 d'écart, le relevé le plus récent gagne : MG répète le même pendant des heures, et un vrai changement
 écarté une fois le resterait.
 
+Quand la voiture ne capte pas le GPS à l'arrivée, le cache recopie l'ancienne position, au millionième de
+degré près : c'était le cas de 20 arrivées sur 70 en décembre 2026. Une position du cache déjà vue garde
+donc la date de sa première observation. Si le compteur a avancé depuis, la page Localisation la dit **non
+confirmée**, et non fausse : après un aller-retour, elle peut être juste. Une nouvelle position, ou une
+lecture directe qui capte le GPS, lève le doute. Le relevé est gardé tel que reçu, pour être reconnu s'il
+revient.
+
 Un kilométrage qui recule, ou saute plus vite qu'une voiture ne roule, dénonce un relevé faux. Il est
 écarté en entier, car la jauge, les pneus et le verrouillage y sont faux aussi : il ne change pas
 l'affichage, ne déclenche aucune alerte et ne confirme aucune commande. Les sept relevés faux de

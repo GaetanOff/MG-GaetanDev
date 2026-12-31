@@ -11,7 +11,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.history.models import Trip
-from mgc.history.trips import START_TOLERANCE, Reading, refuelled_between, track
+from mgc.history.trips import MIN_MOVE_KM, START_TOLERANCE, Reading, refuelled_between, track
 from mgc.notifications.models import Event, EventType
 from mgc.vehicle.domain import ReadSource, VehicleStatus
 from mgc.vehicle.models import Snapshot, Vehicle
@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 _VOLATILE = frozenset({"climate", "seat_heat_left", "seat_heat_right", "engine_running"})
 _VOLATILE_TTL = timedelta(minutes=20)
 _INACTIVE: tuple[Any, ...] = (False, "off")
+
+_POSITION = frozenset({"latitude", "longitude", "position_at"})
 
 # Un kilométrage qui recule ou saute dénonce un relevé faux. Rien n'en est gardé : la jauge, les
 # pneus et le verrouillage y sont faux aussi. S'il se répète, c'est la référence qui était fausse.
@@ -70,6 +72,7 @@ async def ingest(
         return False
     vehicle.suspect_odometer_km = vehicle.suspect_captured_at = None
     vehicle.suspect_readings = 0
+    repeated = _POSITION if await _repeats_position(db, vehicle, status) else frozenset()
     if last is not None and last.captured_at == status.captured_at:
         if last.source == ReadSource.LIVE and status.source is ReadSource.CACHE:
             status = _complete(last, status)
@@ -89,7 +92,10 @@ async def ingest(
         journey_id=status.journey_id,
         data=known,
     )
-    merge_state(vehicle, known, status.captured_at)
+    # Le relevé est gardé tel que reçu, pour être reconnu s'il revient. L'état, lui, ne prend pas
+    # une ancienne position pour celle de l'arrivée.
+    news = {key: value for key, value in known.items() if key not in repeated}
+    merge_state(vehicle, news, status.captured_at)
     if last is not None and not trusted:
         # Nouvelle référence : l'écart avec l'ancienne n'est pas un trajet.
         logger.warning("odometer_reference_replaced")
@@ -118,6 +124,31 @@ def _complete(live: Snapshot, cached: VehicleStatus) -> VehicleStatus:
         {**cached.known_values(), **live.data}
         | {"captured_at": live.captured_at, "source": ReadSource.LIVE}
     )
+
+
+async def _repeats_position(db: AsyncSession, vehicle: Vehicle, status: VehicleStatus) -> bool:
+    """Le cache recopie-t-il une ancienne position ? MG le fait quand le GPS n'a pas été capté.
+
+    Deux mesures ne tombent pas au même millionième de degré. La position est comparée à la dernière
+    connue, et à la dernière du cache : une lecture directe a pu en mesurer une entre-temps.
+    """
+    if status.source is not ReadSource.CACHE or status.latitude is None:
+        return False
+    here = (status.latitude, status.longitude)
+    if here == (last_value(vehicle, "latitude"), last_value(vehicle, "longitude")):
+        return True
+    cached = await db.scalar(
+        select(Snapshot.data)
+        .where(
+            Snapshot.vehicle_id == vehicle.id,
+            Snapshot.source == ReadSource.CACHE,
+            Snapshot.data["latitude"].is_not(None),
+            ~Snapshot.discarded,
+        )
+        .order_by(Snapshot.captured_at.desc(), Snapshot.id.desc())
+        .limit(1)
+    )
+    return cached is not None and here == (cached["latitude"], cached["longitude"])
 
 
 def _is_plausible(last: Snapshot, status: VehicleStatus) -> bool:
@@ -259,6 +290,16 @@ def merge_state(vehicle: Vehicle, known: dict[str, Any], at: datetime) -> None:
     stamp = at.isoformat()
     vehicle.state = {**vehicle.state, **{k: {"v": v, "at": stamp} for k, v in known.items()}}
     vehicle.captured_at = at
+    if "latitude" in known:
+        vehicle.position_odometer_km = last_value(vehicle, "odometer_km")
+
+
+def is_position_unconfirmed(vehicle: Vehicle) -> bool:
+    """La voiture a-t-elle roulé depuis sa dernière position mesurée ?"""
+    odometer, measured_at = last_value(vehicle, "odometer_km"), vehicle.position_odometer_km
+    if odometer is None or measured_at is None:
+        return False
+    return bool(odometer - measured_at >= MIN_MOVE_KM)
 
 
 def current_values(vehicle: Vehicle, now: datetime) -> dict[str, Any]:

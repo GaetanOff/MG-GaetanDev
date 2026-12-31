@@ -37,7 +37,13 @@ from mgc.providers.base import (
 from mgc.vehicle.alerts import evaluate
 from mgc.vehicle.domain import ReadSource, VehicleIdentity, VehicleStatus
 from mgc.vehicle.models import Snapshot, Vehicle
-from mgc.vehicle.state import current_values, ingest, last_value, observed_at
+from mgc.vehicle.state import (
+    current_values,
+    ingest,
+    is_position_unconfirmed,
+    last_value,
+    observed_at,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +91,7 @@ class VehicleView(BaseModel):
     values: dict[str, Any]
     doors_observed_at: datetime | None
     locked_observed_at: datetime | None
+    position_unconfirmed: bool
     commands: list[CommandView]
 
 
@@ -532,6 +539,7 @@ class VehicleService:
             values=current_values(vehicle, self._clock()),
             doors_observed_at=observed_at(vehicle, *_DOOR_FIELDS),
             locked_observed_at=observed_at(vehicle, "locked"),
+            position_unconfirmed=is_position_unconfirmed(vehicle),
             commands=[
                 CommandView(type=command["type"], modes=command.get("modes"))
                 for command in vehicle.commands

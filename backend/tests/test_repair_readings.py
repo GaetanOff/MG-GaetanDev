@@ -1,0 +1,128 @@
+"""Réparation, à la mise à jour, de ce que d'anciens relevés ont faussé."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import pytest
+from alembic import command as alembic
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from mgc.cli import alembic_config
+from mgc.core import config
+from mgc.core.db import build_engine
+from tests.conftest import fresh_database
+from tests.test_repair_trips import _add, _rows, at
+
+
+@asynccontextmanager
+async def upgraded(
+    monkeypatch: pytest.MonkeyPatch, revision: str, fill: Any
+) -> AsyncIterator[AsyncEngine]:
+    """Base remplie par `fill` juste avant la migration `revision`, puis mise à niveau."""
+    url = await fresh_database("mgc_test_repair_readings", f"{int(revision) - 1:04}")
+    engine = build_engine(url)
+    async with engine.begin() as db:
+        await fill(db)
+    monkeypatch.setenv("DATABASE_URL", url)
+    config.get_settings.cache_clear()
+    try:
+        await asyncio.to_thread(alembic.upgrade, alembic_config(), revision)
+        yield engine
+    finally:
+        config.get_settings.cache_clear()
+        await engine.dispose()
+
+
+async def add_vehicle(db: AsyncConnection, state: dict[str, Any] | None = None) -> None:
+    await db.execute(
+        text(
+            "INSERT INTO vehicles (vin_hash, vin_suffix, name, commands, created_at, state,"
+            " unlocked_alert_sent, active_alerts)"
+            " VALUES ('h', '000001', 'MG3', '[]', now(), CAST(:state AS jsonb), false, '[]')"
+        ),
+        {"state": json.dumps(state or {})},
+    )
+
+
+async def add_snapshot(
+    db: AsyncConnection,
+    moment: str,
+    km: float,
+    fuel: int | None = None,
+    *,
+    source: str = "cache",
+    discarded: bool = False,
+    **data: Any,
+) -> None:
+    await _add(
+        db,
+        "snapshots",
+        vehicle_id=1,
+        source=source,
+        captured_at=at(moment),
+        last_seen_at=at(moment),
+        odometer_km=km,
+        fuel_pct=fuel,
+        data=json.dumps(data),
+        discarded=discarded,
+    )
+
+
+# Position recopiée (0013)
+
+HERE, BEFORE = {"latitude": 44.8625, "longitude": -0.5505}, {"latitude": 44.8412, "longitude": -0.6}
+
+
+def stamped(place: dict[str, float], moment: str) -> dict[str, Any]:
+    return place | {"position_at": at(moment).isoformat()}
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        # Recopiée à deux arrivées : elle retrouve la date et le kilométrage de sa mesure.
+        ([(HERE, "19 12:30:00", 1200, "cache")], ("19 12:30:00", 1200)),
+        # Mesurée de nouveau par une lecture directe : elle est confirmée là.
+        (
+            [(HERE, "19 12:30:00", 1200, "cache"), (HERE, "19 13:50:00", 1209, "live")],
+            ("19 13:50:00", 1209),
+        ),
+    ],
+    ids=["recopiée", "confirmée"],
+)
+async def test_copied_position_gets_its_date_back(
+    monkeypatch: pytest.MonkeyPatch, rows: list[Any], expected: tuple[str, float]
+) -> None:
+    latest = [(HERE, "19 13:40:00", 1209, "cache"), (HERE, "19 15:44:00", 1213, "cache")]
+    history = [(BEFORE, "19 08:00:00", 1190, "cache"), *rows, *latest]
+
+    async def fill(db: AsyncConnection) -> None:
+        shown = stamped(HERE, "19 15:44:00")
+        seen = at("19 15:44:00").isoformat()
+        await add_vehicle(db, {key: {"v": value, "at": seen} for key, value in shown.items()})
+        for place, moment, km, source in history:
+            await add_snapshot(db, moment, km, source=source, **stamped(place, moment))
+        # Relevés faux ou sans position : ils ne comptent pas.
+        await add_snapshot(db, "19 15:50:00", 1213)
+        await add_snapshot(
+            db, "19 15:55:00", 90_000, discarded=True, **stamped(BEFORE, "19 15:55:00")
+        )
+
+    async with upgraded(monkeypatch, "0013", fill) as engine:
+        ((position_at, km),) = await _rows(
+            engine, "SELECT state->'position_at'->>'v', position_odometer_km FROM vehicles"
+        )
+    assert (position_at, km) == (at(expected[0]).isoformat(), expected[1])
+
+
+async def test_car_without_position_stays_without(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with upgraded(monkeypatch, "0013", add_vehicle) as engine:
+        assert await _rows(engine, "SELECT state, position_odometer_km FROM vehicles") == [
+            ({}, None)
+        ]

@@ -1,5 +1,5 @@
 import { Navigation } from 'lucide-react'
-import { Suspense, lazy } from 'react'
+import { type CSSProperties, Suspense, lazy } from 'react'
 import { useConfirmedCommand } from '@/components/command-confirm'
 import { Button, ButtonLink } from '@/components/ui/button'
 import { Unavailable } from '@/components/unavailable'
@@ -37,6 +37,7 @@ export function LocationPage() {
   }
 
   const { latitude, longitude, position_at } = values ?? {}
+  const unconfirmed = data?.vehicle?.position_unconfirmed ?? false
   const ready = latitude !== undefined && longitude !== undefined && config
 
   return (
@@ -44,7 +45,10 @@ export function LocationPage() {
       <PageTitle>Localisation</PageTitle>
       <div className="relative">
         {/* Sur téléphone, la carte laisse voir les boutons au-dessus de la barre de navigation. */}
-        <div className="h-[max(min(14rem,52dvh),min(34rem,calc(100dvh-var(--safe-top)-var(--nav-height)-var(--nav-bottom)-24.5rem)))] overflow-hidden rounded-3xl shadow-[0_0_0_1px_var(--color-line)] lg:h-[max(26rem,calc(100dvh-15rem))]">
+        <div
+          style={{ '--note': unconfirmed ? '3rem' : '0rem' } as CSSProperties}
+          className="h-[max(min(14rem,52dvh),min(34rem,calc(100dvh-var(--safe-top)-var(--nav-height)-var(--nav-bottom)-24.5rem-var(--note))))] overflow-hidden rounded-3xl shadow-[0_0_0_1px_var(--color-line)] lg:h-[max(26rem,calc(100dvh-15rem))]"
+        >
           {ready ? (
             <Suspense fallback={<Skeleton className="size-full" />}>
               <LocationMap
@@ -66,6 +70,13 @@ export function LocationPage() {
                   ? `Relevée ${formatMoment(position_at)} (${formatAgo(position_at, now)})`
                   : 'Date du relevé inconnue'}
               </p>
+              {unconfirmed && (
+                <p className="mt-2 text-sm text-warn">
+                  {values?.engine_running
+                    ? 'Non confirmée : la voiture a roulé depuis.'
+                    : "Non confirmée : le GPS n'a pas été capté à l'arrivée. Elle date d'avant le dernier trajet."}
+                </p>
+              )}
             </div>
             <div className="mt-5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
               <ButtonLink
