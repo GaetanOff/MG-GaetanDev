@@ -154,7 +154,9 @@ L'API ne fournit ni trajets ni consommation. Tout est **dérivé** de relevés r
 - un redémarrage signalé sépare deux trajets, même si le moteur n'a jamais été vu éteint. Le relevé capté à
   ce moment termine le premier : il donne le kilométrage de l'arrêt. Sans lui, ce kilométrage est inconnu
   et les deux trajets restent comptés ensemble ;
-- un plein est une hausse de la jauge d'au moins 5 points depuis le dernier niveau connu ;
+- un plein est une hausse de la jauge d'au moins 5 points depuis le dernier niveau connu. Ses litres sont
+  cette hausse, plus le carburant brûlé depuis ce niveau : la distance parcourue, à la consommation moyenne
+  des 30 derniers jours. Sans moyenne assez sûre, seule la hausse est donnée, avec « au moins » ;
 - la consommation vient de la baisse de la jauge, au pas de 1 % (0,36 L pour 36 L). L'incertitude est
   calculée et affichée. Sous 3 points d'écart, aucune valeur n'est donnée. Pour un trajet, il n'y en a
   pas non plus si l'incertitude dépasse 1,5 L/100 km (moins de 24 km environ) : un cran de jauge y

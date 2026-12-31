@@ -232,7 +232,8 @@ async def test_refuel_is_seen_across_readings_without_gauge(car: Car, silent: li
         await car.poll(minute, mileage=22_000, fuelLevelPrc=0)
     await car.poll(76, mileage=22_000, fuelLevelPrc=100)
     await car.poll(90, mileage=22_000, fuelLevelPrc=100)
-    assert await car.refuels() == ["De 72 % à 100 %, soit environ 10 L."]
+    # Sans moyenne connue, le carburant brûlé sur les 33 km manque.
+    assert await car.refuels() == ["De 72 % à 100 %, soit au moins 10 L."]
 
 
 async def test_missing_gauge_alone_is_not_a_refuel(car: Car) -> None:
@@ -260,7 +261,34 @@ async def test_refuel_during_a_trip_with_a_reading_without_gauge(car: Car) -> No
     await car.poll(25, mileage=22_070, fuelLevelPrc=99)
     (trip,) = (await car.client.get("/api/trips")).json()
     assert (trip["distance_km"], trip["refuelled"], trip["consumption"]) == (40.0, True, None)
-    assert await car.refuels() == ["De 70 % à 100 %, soit environ 11 L."]
+    assert await car.refuels() == ["De 70 % à 100 %, soit au moins 10 L."]
+
+
+@pytest.mark.parametrize(
+    ("fuel", "km", "silent", "litres"),
+    [(22, 1, False, 28), (79, 190, False, 18), (72, 33, True, 12)],
+    ids=["22/12", "27/12", "29/12"],
+)
+async def test_refuel_counts_the_fuel_burnt_since_the_last_level(
+    car: Car, fuel: int, km: int, silent: bool, litres: int
+) -> None:
+    """La jauge ne montre pas ce qui a été brûlé puis remis entre deux relevés."""
+    # 60 % de 36 L sur 400 km : 5,4 L/100 km, la moyenne de décembre 2026.
+    await car.poll(600, mileage=25_670, fuelLevelPrc=16)
+    await car.poll(610, mileage=25_670, fuelLevelPrc=fuel)
+    arrival = 25_670 + 10 * km
+    if silent:
+        await car.poll(800, mileage=arrival, fuelLevelPrc=0)
+    await car.poll(810, mileage=arrival, fuelLevelPrc=100)
+    assert (await car.refuels())[-1] == f"De {fuel} % à 100 %, soit environ {litres} L."
+
+
+async def test_refuel_never_exceeds_the_tank(car: Car) -> None:
+    """600 km avec 20 % au départ : un plein est passé inaperçu, 32 L brûlés sont impossibles."""
+    await car.poll(600, mileage=25_670, fuelLevelPrc=16)
+    await car.poll(610, mileage=25_670, fuelLevelPrc=20)
+    await car.poll(1200, mileage=31_670, fuelLevelPrc=100)
+    assert (await car.refuels())[-1] == "De 20 % à 100 %, soit environ 36 L."
 
 
 async def test_gauge_of_a_false_reference_is_forgotten(car: Car) -> None:

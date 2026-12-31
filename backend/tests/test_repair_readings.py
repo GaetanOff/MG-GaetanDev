@@ -126,3 +126,52 @@ async def test_car_without_position_stays_without(monkeypatch: pytest.MonkeyPatc
         assert await _rows(engine, "SELECT state, position_odometer_km FROM vehicles") == [
             ({}, None)
         ]
+
+
+# Litres des pleins (0014)
+
+
+async def test_recorded_refuels_get_the_fuel_burnt(monkeypatch: pytest.MonkeyPatch) -> None:
+    refuels = {
+        "22 09:00:00": "De 22 % à 100 %, soit environ 28 L.",
+        "27 09:00:00": "De 79 % à 100 %, soit environ 8 L.",
+        "29 09:00:00": "De 72 % à 100 %, soit environ 10 L.",
+        # Sans relevé correspondant, rien ne permet de corriger.
+        "30 09:00:00": "De 40 % à 90 %, soit environ 18 L.",
+    }
+
+    async def fill(db: AsyncConnection) -> None:
+        await add_vehicle(db)
+        for moment, km, fuel in [
+            ("16 08:00:00", 1061, 100),
+            ("22 08:00:00", 1581, 22),
+            ("22 09:00:00", 1582, 100),
+            ("27 08:00:00", 1722, 79),
+            ("27 09:00:00", 1912, 100),
+            ("29 08:00:00", 2116, 72),
+            ("29 08:30:00", 2149, None),
+            ("29 09:00:00", 2149, 100),
+        ]:
+            await add_snapshot(db, moment, km, fuel)
+        await add_snapshot(db, "29 08:45:00", 137_536, 3, discarded=True)
+        for index, (moment, body) in enumerate(refuels.items()):
+            await _add(
+                db,
+                "events",
+                vehicle_id=1,
+                type="refuel",
+                title="Plein détecté",
+                body=body,
+                occurred_at=at(moment),
+                notified=False,
+                external_id=str(index),
+            )
+
+    async with upgraded(monkeypatch, "0014", fill) as engine:
+        bodies = await _rows(engine, "SELECT body FROM events ORDER BY occurred_at")
+    assert [body for (body,) in bodies] == [
+        "De 22 % à 100 %, soit environ 28 L.",
+        "De 79 % à 100 %, soit environ 18 L.",
+        "De 72 % à 100 %, soit environ 12 L.",
+        refuels["30 09:00:00"],
+    ]

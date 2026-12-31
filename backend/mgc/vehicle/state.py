@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -11,6 +12,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.history.models import Trip
+from mgc.history.stats import MAX_TRIP_MARGIN, FuelPoint, period_consumption
 from mgc.history.trips import MIN_MOVE_KM, START_TOLERANCE, Reading, refuelled_between, track
 from mgc.notifications.models import Event, EventType
 from mgc.vehicle.domain import ReadSource, VehicleStatus
@@ -34,6 +36,9 @@ _CONFIRMATIONS = 3
 _CONFIRMATION_GAP = timedelta(hours=1)
 # Pendant ce délai, un relevé conforme à l'ancienne référence suffit à y revenir.
 _RETURN_WINDOW = timedelta(days=2)
+
+# Relevés qui donnent la consommation moyenne, pour estimer un plein.
+_AVERAGE_WINDOW = timedelta(days=30)
 
 
 async def ingest(
@@ -222,9 +227,9 @@ async def _discard_since(db: AsyncSession, vehicle: Vehicle, since: datetime) ->
 async def _derive_history(
     db: AsyncSession, vehicle: Vehicle, previous: Reading, current: Reading, tank_l: float
 ) -> None:
-    if previous.fuel_pct is None:
-        # Sans le dernier niveau connu, un plein fait entre-temps passerait inaperçu.
-        previous = replace(previous, fuel_pct=await _last_fuel(db, vehicle, previous))
+    # Sans le dernier niveau connu, un plein fait entre-temps passerait inaperçu.
+    gauge = previous if previous.fuel_pct is not None else await _last_gauge(db, vehicle, previous)
+    previous = replace(previous, fuel_pct=gauge.fuel_pct if gauge else None)
     last_trip = await db.scalar(
         select(Trip)
         .where(Trip.vehicle_id == vehicle.id)
@@ -237,8 +242,9 @@ async def _derive_history(
     if created is not None:
         created.vehicle_id = vehicle.id
         db.add(created)
-    if refuelled_between(previous, current):
-        db.add(refuel_event(vehicle.id, previous, current, tank_l))
+    if gauge is not None and refuelled_between(gauge, current):
+        average = await _average_consumption(db, vehicle, current, tank_l)
+        db.add(refuel_event(vehicle.id, gauge, current, tank_l, average))
 
 
 async def _starts_since(
@@ -255,9 +261,10 @@ async def _starts_since(
     return list(await db.scalars(query.order_by(Event.occurred_at)))
 
 
-async def _last_fuel(db: AsyncSession, vehicle: Vehicle, until: Reading) -> int | None:
-    fuel: int | None = await db.scalar(
-        select(Snapshot.fuel_pct)
+async def _last_gauge(db: AsyncSession, vehicle: Vehicle, until: Reading) -> Reading | None:
+    """Dernier relevé dont le niveau de carburant est connu."""
+    snapshot = await db.scalar(
+        select(Snapshot)
         .where(
             Snapshot.vehicle_id == vehicle.id,
             Snapshot.captured_at <= until.captured_at,
@@ -269,19 +276,53 @@ async def _last_fuel(db: AsyncSession, vehicle: Vehicle, until: Reading) -> int 
         .order_by(Snapshot.captured_at.desc(), Snapshot.id.desc())
         .limit(1)
     )
-    return fuel
+    return None if snapshot is None else Reading.from_snapshot(snapshot)
 
 
-def refuel_event(vehicle_id: int, previous: Reading, current: Reading, tank_l: float) -> Event:
-    added = (current.fuel_pct or 0) - (previous.fuel_pct or 0)
+async def _average_consumption(
+    db: AsyncSession, vehicle: Vehicle, until: Reading, tank_l: float
+) -> float | None:
+    """Consommation des 30 derniers jours, en L/100 km. None si elle est trop incertaine."""
+    rows = await db.execute(
+        select(Snapshot.captured_at, Snapshot.odometer_km, Snapshot.fuel_pct)
+        .where(
+            Snapshot.vehicle_id == vehicle.id,
+            Snapshot.captured_at >= until.captured_at - _AVERAGE_WINDOW,
+            Snapshot.captured_at <= until.captured_at,
+            ~Snapshot.discarded,
+        )
+        .order_by(Snapshot.captured_at, Snapshot.id)
+    )
+    points = [FuelPoint(at=at, odometer_km=km, fuel_pct=fuel) for at, km, fuel in rows if fuel]
+    average = period_consumption(points, tank_l)
+    return None if average is None or average.margin > MAX_TRIP_MARGIN else average.value
+
+
+def refuel_event(
+    vehicle_id: int,
+    previous: Reading,
+    current: Reading,
+    tank_l: float,
+    average: float | None = None,
+) -> Event:
+    """Plein entre deux niveaux connus. `average` : consommation moyenne, en L/100 km.
+
+    La jauge ne montre pas le carburant brûlé entre les deux, et remis avec le reste.
+    """
+    level = previous.fuel_pct or 0
+    litres = ((current.fuel_pct or 0) - level) * tank_l / 100
+    distance = current.odometer_km - previous.odometer_km
+    if average is None and distance >= MIN_MOVE_KM:
+        amount = f"au moins {math.floor(litres)} L"
+    else:
+        # On ne brûle pas plus que ce que contenait le réservoir.
+        burnt = min(distance * (average or 0), level * tank_l) / 100
+        amount = f"environ {litres + burnt:.0f} L"
     return Event(
         vehicle_id=vehicle_id,
         type=EventType.REFUEL,
         title="Plein détecté",
-        body=(
-            f"De {previous.fuel_pct} % à {current.fuel_pct} %, "
-            f"soit environ {added * tank_l / 100:.0f} L."
-        ),
+        body=f"De {previous.fuel_pct} % à {current.fuel_pct} %, soit {amount}.",
         occurred_at=current.captured_at,
     )
 
