@@ -175,15 +175,17 @@ async def test_old_reference_comes_back_at_once(car: Car) -> None:
         await car.poll(minute, **FALSE_READING)
     assert await car.shown() == FALSE
 
-    await car.poll(190, mileage=21_720)
+    # Le lendemain : la courbe garde le dernier relevé de chaque jour, un faux y resterait visible.
+    tomorrow = 24 * 60
+    await car.poll(tomorrow + 190, mileage=21_720)
     assert await car.shown() == (REAL_KM + 5, *REAL[1:])
     assert await car.trips() == [5.0], "le trajet fait entre-temps est compté"
     stats = (await car.client.get("/api/stats")).json()
-    assert [point["km"] for point in stats["odometer"]] == [REAL_KM + 5]
+    assert {point["km"] for point in stats["odometer"]} == {REAL_KM, REAL_KM + 5}
 
     # Le relevé faux est de nouveau suspect.
-    await car.poll(200, mileage=21_720, captured=200)
-    await car.poll(210, **FALSE_READING)
+    await car.poll(tomorrow + 200, mileage=21_720)
+    await car.poll(tomorrow + 210, **FALSE_READING)
     assert await car.shown() == (REAL_KM + 5, *REAL[1:])
 
 
