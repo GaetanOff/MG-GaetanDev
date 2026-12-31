@@ -12,6 +12,7 @@ import json
 import socket
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs
@@ -113,7 +114,9 @@ class FakeGateway:
     def reset(self) -> None:
         self.status = dict(MG3_STATUS)
         self.position = {"latitude": 44841200, "longitude": -569500, "altitude": 12}
-        self.status_time = int(time.time())
+        # Horloge de la voiture : les tests qui avancent le temps la règlent aussi.
+        self.clock: Callable[[], float] = time.time
+        self.status_time = int(self.clock())
         self.token: str | None = None
         self.token_lifetime = 3600
         self.logins = 0
@@ -124,8 +127,9 @@ class FakeGateway:
         self.refuse_message = "Request failed. Please check the vehicle status and try again.(255)"
         self.vehicle_answers = True
         self.ignore_commands = False
-        # La lecture directe rend un état ancien : (âge en secondes, valeurs d'alors).
+        # La lecture directe rend autre chose que le cache : (âge en secondes, valeurs d'alors).
         self.stale_live: tuple[int, dict[str, Any]] | None = None
+        self.gps_signal = True
         self.control_reply_empty = False
         self.down = False
         # Réponse brute (statut, corps, type) renvoyée à la place de toutes les autres.
@@ -243,6 +247,8 @@ class FakeGateway:
             case "vehicle/status/cache":
                 return self._reply(request, {"code": 0, "data": self._cached()})
             case "vehicle/status":
+                if request.headers.get("event-id", "0") == "0":
+                    self.live_reads += 1
                 return self._deferred(request, self._live)
             case "vehicle/control":
                 reply = self._deferred(request, lambda: self._control(json.loads(plain)))
@@ -331,9 +337,8 @@ class FakeGateway:
         }
 
     def _live(self) -> dict[str, Any]:
-        self.live_reads += 1
         status = self.status
-        self.status_time = int(time.time())
+        self.status_time = int(self.clock())
         if self.stale_live:
             age, changes = self.stale_live
             status = self.status | changes
@@ -347,8 +352,8 @@ class FakeGateway:
 
     def _gps(self) -> dict[str, Any]:
         return {
-            "gpsStatus": 2,
-            "timeStamp": int(time.time()),
+            "gpsStatus": 2 if self.gps_signal else 0,
+            "timeStamp": int(self.clock()),
             "wayPoint": {"position": self.position, "satellites": 9},
         }
 

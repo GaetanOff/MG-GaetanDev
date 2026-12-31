@@ -33,6 +33,10 @@ class Vehicle(Base):
     # État consolidé : {champ: {"v": valeur, "at": date d'observation}}
     state: Mapped[dict[str, Any]] = mapped_column(default=dict)
     captured_at: Mapped[datetime | None]
+    # Kilométrage de la dernière position mesurée : au-delà, la voiture a roulé sans GPS.
+    position_odometer_km: Mapped[float | None]
+    # Kilométrage auquel l'autonomie affichée a été donnée pour la première fois.
+    range_odometer_km: Mapped[float | None]
 
     last_attempt_at: Mapped[datetime | None]
     last_success_at: Mapped[datetime | None]
@@ -41,6 +45,8 @@ class Vehicle(Base):
     last_error_at: Mapped[datetime | None]
     unlocked_since: Mapped[datetime | None]
     unlocked_alert_sent: Mapped[bool] = mapped_column(default=False)
+    # Lecture directe faite avant l'alerte, même sans réponse : une seule par arrêt.
+    lock_checked_at: Mapped[datetime | None]
     active_alerts: Mapped[list[str]] = mapped_column(JSONB, default=list)
     # Kilométrage invraisemblable en attente de confirmation, date du dernier relevé compté et
     # nombre de relevés concordants.

@@ -95,7 +95,12 @@ _DOORS = ("door_driver", "door_passenger", "door_rear_left", "door_rear_right", 
 
 
 def describe_status(
-    values: dict[str, Any], captured_at: datetime | None, now: datetime, tz: ZoneInfo
+    values: dict[str, Any],
+    captured_at: datetime | None,
+    now: datetime,
+    tz: ZoneInfo,
+    *,
+    range_outdated: bool = False,
 ) -> str:
     """Ce que Siri dit de la voiture. Une valeur inconnue est tue, jamais devinée."""
     if captured_at is None:
@@ -107,12 +112,13 @@ def describe_status(
     if any(values.get(door) for door in _DOORS):
         parts.append("Une portière ou le coffre est ouvert.")
     fuel, autonomy = values.get("fuel_pct"), values.get("fuel_range_km")
+    when = " avant le dernier trajet" if range_outdated else ""
     if fuel is not None and autonomy is not None:
-        parts.append(f"Carburant : {fuel} %, environ {round(autonomy)} km d'autonomie.")
+        parts.append(f"Carburant : {fuel} %, environ {round(autonomy)} km d'autonomie{when}.")
     elif fuel is not None:
         parts.append(f"Carburant : {fuel} %.")
     elif autonomy is not None:
-        parts.append(f"Environ {round(autonomy)} km d'autonomie.")
+        parts.append(f"Environ {round(autonomy)} km d'autonomie{when}.")
     climate = values.get("climate")
     if climate == "fan":
         parts.append("La ventilation tourne.")

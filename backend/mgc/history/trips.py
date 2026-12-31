@@ -21,6 +21,8 @@ MAX_GAP = timedelta(minutes=30)
 START_TOLERANCE = timedelta(seconds=5)
 # Au-delà, l'heure de départ est fausse : le compteur a été relevé en retard.
 MAX_AVERAGE_KMH = 150
+# Un relevé écarté aussi proche du départ ne le précise pas : MG décale souvent celui du démarrage.
+_SETTLING = timedelta(minutes=1)
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,15 @@ class Reading:
         )
 
 
+@dataclass(frozen=True)
+class Bounds:
+    """Ce que prouvent des relevés écartés, reçus entre deux relevés justes."""
+
+    # La voiture n'était pas encore partie, puis elle était déjà arrivée.
+    still_at: datetime | None = None
+    arrived_at: datetime | None = None
+
+
 def refuelled_between(previous: Reading, current: Reading) -> bool:
     if previous.fuel_pct is None or current.fuel_pct is None:
         return False
@@ -59,22 +70,33 @@ def track(
     previous: Reading,
     current: Reading,
     starts: Sequence[datetime] = (),
+    bounds: Bounds = Bounds(),
 ) -> Trip | None:
     """Fait avancer le trajet en cours, ou en ouvre un. Renvoie un nouveau trajet à enregistrer.
 
     `starts` : démarrages signalés par MG depuis la fin du dernier trajet, à 5 secondes près.
+    `bounds` : resserre les horaires, si la vitesse qui en résulte reste possible.
     """
     if current.odometer_km - previous.odometer_km < MIN_MOVE_KM:
         if open_trip is not None and current.engine_running is not True:
             open_trip.is_open = False
         return None
 
+    shortest = timedelta(hours=(current.odometer_km - previous.odometer_km) / MAX_AVERAGE_KMH)
+    moving_since = previous.captured_at
     created: Trip | None = None
     restarted_at = _restart(open_trip, previous, current, starts) if open_trip else None
     if open_trip is None or restarted_at or not _continues(open_trip, current, starts):
         if open_trip is not None:
             open_trip.is_open = False
         started_at, start_unknown = _departure(previous, current, starts, restarted_at)
+        latest = current.captured_at - shortest
+        if bounds.still_at and started_at + _SETTLING < bounds.still_at <= latest:
+            since, until = bounds.still_at - START_TOLERANCE, _restart_floor(current)
+            reported = min((s for s in starts if since <= s < until and s <= latest), default=None)
+            started_at = reported or bounds.still_at
+            start_unknown = start_unknown and reported is None
+        moving_since = started_at
         open_trip = created = Trip(
             journey_id=current.journey_id,
             started_at=started_at,
@@ -85,6 +107,8 @@ def track(
         )
 
     open_trip.ended_at = current.captured_at
+    if bounds.arrived_at and bounds.arrived_at >= moving_since + shortest:
+        open_trip.ended_at = bounds.arrived_at
     open_trip.end_odometer_km = current.odometer_km
     open_trip.fuel_end_pct = current.fuel_pct
     open_trip.refuelled = open_trip.refuelled or refuelled_between(previous, current)

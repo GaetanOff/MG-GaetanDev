@@ -8,10 +8,11 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from mgc.core.config import Settings
 from mgc.notifications.models import Event, EventType
+from mgc.vehicle.models import Snapshot
 from tests.conftest import running_app
 from tests.fake_gateway import MG3_STATUS, FakeGateway
 from tests.test_api import connect_account, login_live, run_command, services_of
@@ -42,7 +43,9 @@ class Car:
     def _set_clock(self, minute: float) -> None:
         now = self.at(minute)
         self._vehicles._clock = self._messages._clock = lambda: now
-        self._vehicles.provider._clock = lambda: now  # type: ignore[union-attr]
+        provider: Any = self._vehicles.provider
+        provider._clock = provider._session._clock = lambda: now
+        self._gateway.clock = now.timestamp
 
     async def poll(self, minute: float, *, captured: float | None = None, **raw: Any) -> timedelta:
         """Passage à `minute`. `captured` : minute du relevé, si MG en répète un ancien.
@@ -55,6 +58,21 @@ class Car:
             self.at(minute if captured is None else captured).timestamp()
         )
         return await self._vehicles.tick()
+
+    def answers(self, **raw: Any) -> None:
+        """Ce que la voiture répondra aux lectures directes, là où le cache se trompe."""
+        self._gateway.stale_live = (0, raw)
+
+    async def read_live(self, minute: float, **raw: Any) -> None:
+        """Lecture directe à `minute`, demandée par l'utilisateur."""
+        self._set_clock(minute)
+        self.answers(**raw)
+        await self._vehicles.sync(live=True, user_initiated=True)
+        self._gateway.stale_live = None
+
+    async def snapshots(self) -> int:
+        async with services_of(self.client).sessions() as db:
+            return await db.scalar(select(func.count()).select_from(Snapshot)) or 0
 
     async def start(self, *minutes: float, received: float | None = None) -> None:
         """MG signale des démarrages, lus ensemble à la minute `received`."""
@@ -214,7 +232,8 @@ async def test_refuel_is_seen_across_readings_without_gauge(car: Car, silent: li
         await car.poll(minute, mileage=22_000, fuelLevelPrc=0)
     await car.poll(76, mileage=22_000, fuelLevelPrc=100)
     await car.poll(90, mileage=22_000, fuelLevelPrc=100)
-    assert await car.refuels() == ["De 72 % à 100 %, soit environ 10 L."]
+    # Sans moyenne connue, le carburant brûlé sur les 33 km manque.
+    assert await car.refuels() == ["De 72 % à 100 %, soit au moins 10 L."]
 
 
 async def test_missing_gauge_alone_is_not_a_refuel(car: Car) -> None:
@@ -242,7 +261,34 @@ async def test_refuel_during_a_trip_with_a_reading_without_gauge(car: Car) -> No
     await car.poll(25, mileage=22_070, fuelLevelPrc=99)
     (trip,) = (await car.client.get("/api/trips")).json()
     assert (trip["distance_km"], trip["refuelled"], trip["consumption"]) == (40.0, True, None)
-    assert await car.refuels() == ["De 70 % à 100 %, soit environ 11 L."]
+    assert await car.refuels() == ["De 70 % à 100 %, soit au moins 10 L."]
+
+
+@pytest.mark.parametrize(
+    ("fuel", "km", "silent", "litres"),
+    [(22, 1, False, 28), (79, 190, False, 18), (72, 33, True, 12)],
+    ids=["22/12", "27/12", "29/12"],
+)
+async def test_refuel_counts_the_fuel_burnt_since_the_last_level(
+    car: Car, fuel: int, km: int, silent: bool, litres: int
+) -> None:
+    """La jauge ne montre pas ce qui a été brûlé puis remis entre deux relevés."""
+    # 60 % de 36 L sur 400 km : 5,4 L/100 km, la moyenne de décembre 2026.
+    await car.poll(600, mileage=25_670, fuelLevelPrc=16)
+    await car.poll(610, mileage=25_670, fuelLevelPrc=fuel)
+    arrival = 25_670 + 10 * km
+    if silent:
+        await car.poll(800, mileage=arrival, fuelLevelPrc=0)
+    await car.poll(810, mileage=arrival, fuelLevelPrc=100)
+    assert (await car.refuels())[-1] == f"De {fuel} % à 100 %, soit environ {litres} L."
+
+
+async def test_refuel_never_exceeds_the_tank(car: Car) -> None:
+    """600 km avec 20 % au départ : un plein est passé inaperçu, 32 L brûlés sont impossibles."""
+    await car.poll(600, mileage=25_670, fuelLevelPrc=16)
+    await car.poll(610, mileage=25_670, fuelLevelPrc=20)
+    await car.poll(1200, mileage=31_670, fuelLevelPrc=100)
+    assert (await car.refuels())[-1] == "De 20 % à 100 %, soit environ 36 L."
 
 
 async def test_gauge_of_a_false_reference_is_forgotten(car: Car) -> None:
@@ -285,3 +331,45 @@ async def test_false_reply_does_not_confirm_a_command(car: Car, gateway: FakeGat
     command = await run_command(car.client, "unlock")
     assert command["status"] == "received"
     assert await car.shown() == REAL
+
+
+# Lecture directe et cache datés de la même seconde
+
+
+async def test_live_reading_wins_over_the_cache_of_the_same_second(car: Car) -> None:
+    """Le 24 décembre 2026 : verrouillage confirmé à 14:46:55, effacé par le cache."""
+    await car.poll(10, lockStatus=0)
+    await car.read_live(20, lockStatus=1)
+    assert (await car.shown())[2] is True
+    for minute in (21, 26, 31, 36):
+        await car.poll(minute, captured=20, lockStatus=0)
+        assert (await car.shown())[2] is True
+
+    # Un relevé plus récent, même d'une seconde, garde la main : le changement peut être vrai.
+    await car.poll(40, captured=20 + 1 / 60, lockStatus=0)
+    assert (await car.shown())[2] is False
+
+
+async def test_cache_of_the_same_second_only_fills_the_gaps(car: Car) -> None:
+    """La lecture directe n'avait pas la jauge. Le cache la donne, une seule fois."""
+    await car.poll(10, fuelLevelPrc=40)
+    await car.read_live(20, fuelLevelPrc=0, lockStatus=1)
+    before = await car.snapshots()
+    for minute in (21, 26, 31, 36):
+        await car.poll(minute, captured=20, fuelLevelPrc=90, lockStatus=0)
+        assert (await car.shown())[1:3] == (90, True)
+    assert await car.snapshots() == before + 1, "relire le même relevé n'ajoute rien"
+    assert len(await car.refuels()) == 1, "le plein est vu, et compté une fois"
+
+
+async def test_false_cache_of_the_same_second_fills_nothing(car: Car) -> None:
+    await car.read_live(20, fuelLevelPrc=0)
+    await car.poll(21, captured=20, **FALSE_READING)
+    assert await car.shown() == REAL
+
+
+async def test_live_reading_replaces_the_cache_of_the_same_second(car: Car) -> None:
+    """Dans l'autre sens, la lecture directe corrige le cache déjà lu."""
+    await car.poll(20, lockStatus=0)
+    await car.read_live(20, lockStatus=1)
+    assert (await car.shown())[2] is True

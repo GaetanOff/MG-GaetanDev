@@ -112,6 +112,7 @@ function Range({ vehicle }: { vehicle: Vehicle }) {
   return (
     <RangeLine
       rangeKm={vehicle.values.fuel_range_km}
+      outdated={vehicle.range_outdated}
       fuelPct={vehicle.values.fuel_pct}
       tankL={config?.tank_capacity_l ?? 36}
     />

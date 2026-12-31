@@ -84,15 +84,44 @@ La lecture du cache est partielle : elle ne contient pas les portes. Chaque cham
 date d'observation, et une lecture partielle n'efface jamais une valeur connue. L'interface date les
 portes séparément.
 
+Après une lecture directe, le cache de MG reprend parfois sa date avec l'état d'avant. À la même seconde,
+la lecture directe l'emporte donc, et le cache ne donne que les champs qui lui manquaient. Dès une seconde
+d'écart, le relevé le plus récent gagne : MG répète le même pendant des heures, et un vrai changement
+écarté une fois le resterait.
+
+Quand la voiture ne capte pas le GPS à l'arrivée, le cache recopie l'ancienne position, au millionième de
+degré près : c'était le cas de 20 arrivées sur 70 en décembre 2026. Une position du cache déjà vue garde
+donc la date de sa première observation. Si le compteur a avancé depuis, la page Localisation la dit **non
+confirmée**, et non fausse : après un aller-retour, elle peut être juste. Une nouvelle position, ou une
+lecture directe qui capte le GPS, lève le doute. Le relevé est gardé tel que reçu, pour être reconnu s'il
+revient.
+
+L'autonomie a le même défaut : MG tarde parfois à la recalculer, et donne à l'arrivée celle du départ. Si
+elle n'a pas changé après 5 km, l'accueil et Siri disent « d'autonomie avant le dernier trajet ». Elle n'est
+pas corrigée d'après la distance : le résultat serait parfois plus faux que la valeur de MG.
+
 Un kilométrage qui recule, ou saute plus vite qu'une voiture ne roule, dénonce un relevé faux. Il est
 écarté en entier, car la jauge, les pneus et le verrouillage y sont faux aussi : il ne change pas
-l'affichage, ne déclenche aucune alerte et ne confirme aucune commande. Les sept relevés faux de
+l'affichage, ne déclenche aucune alerte et ne confirme aucune commande. Les huit relevés faux de
 décembre 2026 valaient 64 ou 128 fois le vrai kilométrage : MG décale le message, souvent au démarrage.
 
-Si trois relevés écartés concordent, à une heure d'intervalle au moins, c'est la référence qui était
-fausse : le dernier la remplace. Relire le même relevé ne compte pas. Pendant deux jours, un seul relevé
-conforme à l'ancienne référence suffit à y revenir. Les relevés faux acceptés entre-temps restent en
-base, marqués `discarded` et ignorés partout ; les trajets et les pleins qui en venaient sont supprimés.
+Quand ce kilométrage se décode exactement et donne une valeur plausible, le relevé est gardé, marqué
+`discarded`. Seuls sa date et son compteur servent, et seulement à borner un trajet : au kilométrage du
+départ, la voiture n'était pas encore partie ; à celui de l'arrivée, elle était déjà arrivée. Une borne qui
+donnerait plus de 150 km/h de moyenne est ignorée.
+
+Si trois relevés écartés, impossibles à décoder, concordent à une heure d'intervalle au moins, c'est la
+référence qui était fausse : le dernier la remplace. Relire le même relevé ne compte pas. Pendant deux
+jours, un seul relevé conforme à l'ancienne référence suffit à y revenir. Les relevés faux acceptés
+entre-temps restent en base, marqués `discarded` et ignorés partout ; les trajets et les pleins qui en
+venaient sont supprimés.
+
+### Lecture directe quotidienne
+
+Le cache ne donne ni les portes ni la batterie 12 V. Une lecture directe a donc lieu toutes les
+`SAIC_WAKE_HOURS`. Sans réponse, elle est retentée deux fois, à deux heures d'écart, puis le rythme normal
+reprend : un essai raté laissait sinon deux jours sans lecture. Un essai arrêté par l'application officielle
+ne compte pas, car la voiture n'a pas été appelée : il a lieu après la pause.
 
 ### Voiture restée déverrouillée
 
@@ -101,6 +130,20 @@ déverrouillée. L'affichage oublie « moteur allumé » après 20 minutes, mais
 MG n'a pas transmis l'arrêt, la voiture est tenue pour en route. Un verrouillage observé avant le dernier
 démarrage signalé ne compte pas non plus. Le délai de l'alerte court depuis le relevé, moteur éteint, qui
 montre la voiture ouverte. Si MG ne transmet rien après l'arrêt, l'alerte attend le relevé suivant.
+
+Le cache garde aussi l'état de l'arrivée, d'avant le verrouillage à la clé : du 19 au 26 décembre 2026, les
+six voitures « ouvertes » vérifiées ensuite étaient fermées. Le délai écoulé, une lecture directe demande donc
+son état à la voiture :
+
+- fermée : pas d'alerte, et l'affichage est corrigé ;
+- toujours ouverte : alerte, avec l'heure de cette lecture ;
+- sans réponse, MG en panne ou relevé faux : alerte prudente, avec l'heure du dernier contact ;
+- session prise par l'application officielle : rien, nouvel essai après la pause.
+
+La voiture n'est ainsi réveillée qu'une fois par arrêt, même si elle n'a pas répondu ou si un nouveau relevé
+la montre ouverte ensuite. Une lecture directe de moins de 15 minutes (`UNLOCKED_ALERT_MINUTES`) suffit et
+n'est pas refaite. Sans réveil automatique (`SAIC_WAKE_HOURS=0`) ou sous 12,2 V, l'alerte prudente part
+sans vérification.
 
 Le cache est lu toutes les 5 minutes pendant le trajet, et jusqu'à 4 heures après le relevé du départ.
 Ces lectures ne réveillent pas la voiture.
@@ -128,7 +171,9 @@ L'API ne fournit ni trajets ni consommation. Tout est **dérivé** de relevés r
 - un redémarrage signalé sépare deux trajets, même si le moteur n'a jamais été vu éteint. Le relevé capté à
   ce moment termine le premier : il donne le kilométrage de l'arrêt. Sans lui, ce kilométrage est inconnu
   et les deux trajets restent comptés ensemble ;
-- un plein est une hausse de la jauge d'au moins 5 points depuis le dernier niveau connu ;
+- un plein est une hausse de la jauge d'au moins 5 points depuis le dernier niveau connu. Ses litres sont
+  cette hausse, plus le carburant brûlé depuis ce niveau : la distance parcourue, à la consommation moyenne
+  des 30 derniers jours. Sans moyenne assez sûre, seule la hausse est donnée, avec « au moins » ;
 - la consommation vient de la baisse de la jauge, au pas de 1 % (0,36 L pour 36 L). L'incertitude est
   calculée et affichée. Sous 3 points d'écart, aucune valeur n'est donnée. Pour un trajet, il n'y en a
   pas non plus si l'incertitude dépasse 1,5 L/100 km (moins de 24 km environ) : un cran de jauge y
