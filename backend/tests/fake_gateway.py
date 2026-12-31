@@ -247,6 +247,8 @@ class FakeGateway:
             case "vehicle/status/cache":
                 return self._reply(request, {"code": 0, "data": self._cached()})
             case "vehicle/status":
+                if request.headers.get("event-id", "0") == "0":
+                    self.live_reads += 1
                 return self._deferred(request, self._live)
             case "vehicle/control":
                 reply = self._deferred(request, lambda: self._control(json.loads(plain)))
@@ -335,7 +337,6 @@ class FakeGateway:
         }
 
     def _live(self) -> dict[str, Any]:
-        self.live_reads += 1
         status = self.status
         self.status_time = int(self.clock())
         if self.stale_live:

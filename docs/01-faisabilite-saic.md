@@ -94,8 +94,9 @@ répétées. La passerelle MQTT limite le réveil d'une voiture garée à **une 
 qu'une valeur plus basse peut affecter la batterie.
 
 MG Companion suit cette règle : lecture du cache toutes les 15 min, ou 5 min pendant un trajet, sans jamais
-réveiller la voiture. Le réveil a lieu au plus une fois par jour, jamais si la batterie 12 V est sous
-12,2 V. Deux actualisations manuelles sont espacées d'au moins 2 min.
+réveiller la voiture. Le réveil a lieu une fois par jour, jamais si la batterie 12 V est sous 12,2 V. S'y
+ajoute au plus un réveil par arrêt, seulement si la voiture semble restée ouverte : il évite une fausse
+alerte. Deux actualisations manuelles sont espacées d'au moins 2 min.
 
 ## Particularités de la MG3 Hybrid+
 

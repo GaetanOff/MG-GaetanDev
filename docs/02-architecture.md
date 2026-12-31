@@ -107,6 +107,20 @@ MG n'a pas transmis l'arrêt, la voiture est tenue pour en route. Un verrouillag
 démarrage signalé ne compte pas non plus. Le délai de l'alerte court depuis le relevé, moteur éteint, qui
 montre la voiture ouverte. Si MG ne transmet rien après l'arrêt, l'alerte attend le relevé suivant.
 
+Le cache garde aussi l'état de l'arrivée, d'avant le verrouillage à la clé : du 19 au 26 décembre 2026, les
+six voitures « ouvertes » vérifiées ensuite étaient fermées. Le délai écoulé, une lecture directe demande donc
+son état à la voiture :
+
+- fermée : pas d'alerte, et l'affichage est corrigé ;
+- toujours ouverte : alerte, avec l'heure de cette lecture ;
+- sans réponse, MG en panne ou relevé faux : alerte prudente, avec l'heure du dernier contact ;
+- session prise par l'application officielle : rien, nouvel essai après la pause.
+
+La voiture n'est ainsi réveillée qu'une fois par arrêt, même si elle n'a pas répondu ou si un nouveau relevé
+la montre ouverte ensuite. Une lecture directe de moins de 15 minutes (`UNLOCKED_ALERT_MINUTES`) suffit et
+n'est pas refaite. Sans réveil automatique (`SAIC_WAKE_HOURS=0`) ou sous 12,2 V, l'alerte prudente part
+sans vérification.
+
 Le cache est lu toutes les 5 minutes pendant le trajet, et jusqu'à 4 heures après le relevé du départ.
 Ces lectures ne réveillent pas la voiture.
 

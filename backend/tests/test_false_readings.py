@@ -43,7 +43,8 @@ class Car:
     def _set_clock(self, minute: float) -> None:
         now = self.at(minute)
         self._vehicles._clock = self._messages._clock = lambda: now
-        self._vehicles.provider._clock = lambda: now  # type: ignore[union-attr]
+        provider: Any = self._vehicles.provider
+        provider._clock = provider._session._clock = lambda: now
         self._gateway.clock = now.timestamp
 
     async def poll(self, minute: float, *, captured: float | None = None, **raw: Any) -> timedelta:
@@ -58,10 +59,14 @@ class Car:
         )
         return await self._vehicles.tick()
 
-    async def read_live(self, minute: float, **raw: Any) -> None:
-        """Lecture directe à `minute`. `raw` : réponse de la voiture, là où le cache se trompe."""
-        self._set_clock(minute)
+    def answers(self, **raw: Any) -> None:
+        """Ce que la voiture répondra aux lectures directes, là où le cache se trompe."""
         self._gateway.stale_live = (0, raw)
+
+    async def read_live(self, minute: float, **raw: Any) -> None:
+        """Lecture directe à `minute`, demandée par l'utilisateur."""
+        self._set_clock(minute)
+        self.answers(**raw)
         await self._vehicles.sync(live=True, user_initiated=True)
         self._gateway.stale_live = None
 

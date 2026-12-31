@@ -20,6 +20,7 @@ from mgc.core.config import Settings
 from mgc.core.crypto import sha256_hex
 from mgc.core.db import SessionFactory, utcnow
 from mgc.core.errors import ServiceUnavailable, TooManyRequests
+from mgc.history.models import Trip
 from mgc.notifications.models import Event, EventType
 from mgc.notifications.service import Notifier
 from mgc.providers.base import (
@@ -34,8 +35,8 @@ from mgc.providers.base import (
     VehicleUnreachable,
 )
 from mgc.vehicle.alerts import evaluate
-from mgc.vehicle.domain import VehicleIdentity, VehicleStatus
-from mgc.vehicle.models import Vehicle
+from mgc.vehicle.domain import ReadSource, VehicleIdentity, VehicleStatus
+from mgc.vehicle.models import Snapshot, Vehicle
 from mgc.vehicle.state import current_values, ingest, last_value, observed_at
 
 logger = logging.getLogger(__name__)
@@ -228,18 +229,28 @@ class VehicleService:
         if live:
             self._last_wake_attempt = self._clock()
         await self.sync(live=live, user_initiated=False)
+        await self._check_lock(just_tried=live)
         driving = await self._watch_vehicle() or self._started_recently()
         return min(interval, _DRIVING_INTERVAL) if driving else interval
 
-    def _should_wake(self, vehicle: Vehicle | None) -> bool:
-        if self._settings.saic_wake_hours == 0 or self._settings.is_demo or vehicle is None:
-            return False
-        stamps = [s for s in (vehicle.last_live_at, self._last_wake_attempt) if s is not None]
-        interval = timedelta(hours=self._settings.saic_wake_hours)
-        if stamps and self._clock() - max(stamps) < interval:
+    def _may_wake(self, vehicle: Vehicle) -> bool:
+        """Le serveur a-t-il le droit de réveiller la voiture de lui-même ?"""
+        if self._settings.saic_wake_hours == 0 or self._settings.is_demo:
             return False
         voltage = vehicle.state.get("aux_battery_v", {}).get("v")
         return voltage is None or voltage >= self._settings.saic_min_wake_voltage
+
+    def _should_wake(self, vehicle: Vehicle | None) -> bool:
+        if vehicle is None or not self._may_wake(vehicle):
+            return False
+        stamps = [s for s in (vehicle.last_live_at, self._last_wake_attempt) if s is not None]
+        interval = timedelta(hours=self._settings.saic_wake_hours)
+        return not stamps or self._clock() - max(stamps) >= interval
+
+    @property
+    def _paused(self) -> bool:
+        """L'application officielle a pris la session."""
+        return self.provider is not None and self.provider.session.state is SessionState.PAUSED
 
     async def sync(self, *, live: bool, user_initiated: bool) -> None:
         provider = self.provider
@@ -346,7 +357,10 @@ class VehicleService:
             running = last_value(vehicle, "engine_running") is True
             running_at = observed_at(vehicle, "engine_running")
             driving = running and running_at is not None and now - running_at < _LONGEST_DRIVE
-            await self._watch_lock(db, vehicle, now, running=running)
+            if await self._left_open(db, vehicle, now) and not await self._check_pending(
+                db, vehicle, now
+            ):
+                await self._alert_unlocked(db, vehicle, now)
             values = current_values(vehicle, now)
             raised, vehicle.active_alerts = evaluate(values, vehicle.active_alerts)
             for title, body in raised:
@@ -361,38 +375,112 @@ class VehicleService:
             await db.commit()
         return driving
 
-    async def _watch_lock(
-        self, db: AsyncSession, vehicle: Vehicle, now: datetime, *, running: bool
-    ) -> None:
-        """Prévient une fois par arrêt si la voiture reste déverrouillée."""
+    async def _check_lock(self, *, just_tried: bool) -> None:
+        """Demande son état à la voiture avant d'alerter, une fois par arrêt.
+
+        Le cache de MG garde souvent l'état de l'arrivée, d'avant le verrouillage à la clé.
+        `just_tried` : la lecture quotidienne vient d'avoir lieu, inutile de recommencer.
+        """
+        provider = self.provider
+        async with self._sessions() as db:
+            vehicle = await self.find_vehicle(db)
+            now = self._clock()
+            pending = (
+                vehicle is not None
+                and await self._left_open(db, vehicle, now)
+                and await self._check_pending(db, vehicle, now)
+            )
+            await db.commit()
+        if not pending or provider is None or self._paused:
+            return
+        # La session de base est refermée : `_store` ouvre la sienne sur la même ligne.
+        if not just_tried:
+            try:
+                await self._store(await provider.read_live(user_initiated=False), live=True)
+            except SessionTakenOver:
+                # L'application officielle garde la main : ce sera pour après la pause.
+                return
+            except ProviderError as exc:
+                logger.info("lock_check_failed", extra={"code": exc.code})
+            except Exception:
+                logger.exception("lock_check_crashed")
+        async with self._sessions() as db:
+            vehicle = await self.require_vehicle(db)
+            vehicle.lock_checked_at = self._clock()
+            await db.commit()
+
+    async def _check_pending(self, db: AsyncSession, vehicle: Vehicle, now: datetime) -> bool:
+        """Une lecture directe peut-elle encore confirmer que la voiture est ouverte ?"""
+        if not self._may_wake(vehicle) or await self._seen_open_live(db, vehicle, now):
+            return False
+        checked_at = vehicle.lock_checked_at
+        if checked_at is None:
+            return True
+        arrived_at = await db.scalar(
+            select(func.max(Trip.ended_at)).where(Trip.vehicle_id == vehicle.id)
+        )
+        moves = (arrived_at, await self._last_start(db, vehicle))
+        return any(at is not None and at > checked_at for at in moves)
+
+    async def _seen_open_live(self, db: AsyncSession, vehicle: Vehicle, now: datetime) -> bool:
+        """L'état vient-il d'une lecture directe récente ? Ancienne, elle a le défaut du cache."""
         seen = observed_at(vehicle, "locked")
-        left_at = await db.scalar(
+        if seen is None or now - seen >= self._unlocked_delay:
+            return False
+        live = select(Snapshot.id).where(
+            Snapshot.vehicle_id == vehicle.id,
+            Snapshot.captured_at == seen,
+            Snapshot.source == ReadSource.LIVE,
+            ~Snapshot.discarded,
+        )
+        return await db.scalar(live.limit(1)) is not None
+
+    async def _last_start(self, db: AsyncSession, vehicle: Vehicle) -> datetime | None:
+        """Dernier démarrage signalé par MG."""
+        started_at: datetime | None = await db.scalar(
             select(func.max(Event.occurred_at)).where(
                 Event.vehicle_id == vehicle.id, Event.type == EventType.VEHICLE_START
             )
         )
+        return started_at
+
+    @property
+    def _unlocked_delay(self) -> timedelta:
+        return timedelta(minutes=self._settings.unlocked_alert_minutes)
+
+    async def _left_open(self, db: AsyncSession, vehicle: Vehicle, now: datetime) -> bool:
+        """La voiture est-elle restée ouverte trop longtemps, sans que l'alerte soit partie ?"""
+        seen = observed_at(vehicle, "locked")
+        left_at = await self._last_start(db, vehicle)
+        running = last_value(vehicle, "engine_running") is True
+        if running:
+            vehicle.lock_checked_at = None
         # Un verrouillage observé avant le dernier départ ne dit rien de la voiture garée.
         outdated = seen is not None and left_at is not None and left_at >= seen
         if seen is None or outdated or running or last_value(vehicle, "locked") is not False:
             vehicle.unlocked_since = None
             vehicle.unlocked_alert_sent = False
-            return
+            return False
         since = vehicle.unlocked_since
         if since is None or (left_at is not None and since <= left_at):
             # Nouvel arrêt : le délai court depuis le relevé qui le montre.
             vehicle.unlocked_since = since = seen
             vehicle.unlocked_alert_sent = False
-        delay = timedelta(minutes=self._settings.unlocked_alert_minutes)
-        if vehicle.unlocked_alert_sent or now - since < delay:
-            return
+        return not vehicle.unlocked_alert_sent and now - since >= self._unlocked_delay
+
+    async def _alert_unlocked(self, db: AsyncSession, vehicle: Vehicle, now: datetime) -> None:
+        seen = observed_at(vehicle, "locked") or now
+        at = f"{seen.astimezone(self._settings.tz):%H:%M}"
+        verified = await self._seen_open_live(db, vehicle, now)
         vehicle.unlocked_alert_sent = True
         await self._notifier.notify(
             db,
             vehicle_id=vehicle.id,
             type=EventType.UNLOCKED,
             title="Voiture déverrouillée",
-            body="Elle n'était pas verrouillée au dernier contact,"
-            f" à {seen.astimezone(self._settings.tz):%H:%M}.",
+            body=f"Elle n'est pas verrouillée, vérification faite à {at}."
+            if verified
+            else f"Elle n'était pas verrouillée au dernier contact, à {at}.",
             occurred_at=now,
             url="/commandes",
         )

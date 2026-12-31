@@ -41,6 +41,8 @@ class Vehicle(Base):
     last_error_at: Mapped[datetime | None]
     unlocked_since: Mapped[datetime | None]
     unlocked_alert_sent: Mapped[bool] = mapped_column(default=False)
+    # Lecture directe faite avant l'alerte, même sans réponse : une seule par arrêt.
+    lock_checked_at: Mapped[datetime | None]
     active_alerts: Mapped[list[str]] = mapped_column(JSONB, default=list)
     # Kilométrage invraisemblable en attente de confirmation, date du dernier relevé compté et
     # nombre de relevés concordants.
