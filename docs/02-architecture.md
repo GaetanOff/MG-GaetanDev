@@ -116,6 +116,13 @@ jours, un seul relevé conforme à l'ancienne référence suffit à y revenir. L
 entre-temps restent en base, marqués `discarded` et ignorés partout ; les trajets et les pleins qui en
 venaient sont supprimés.
 
+### Lecture directe quotidienne
+
+Le cache ne donne ni les portes ni la batterie 12 V. Une lecture directe a donc lieu toutes les
+`SAIC_WAKE_HOURS`. Sans réponse, elle est retentée deux fois, à deux heures d'écart, puis le rythme normal
+reprend : un essai raté laissait sinon deux jours sans lecture. Un essai arrêté par l'application officielle
+ne compte pas, car la voiture n'a pas été appelée : il a lieu après la pause.
+
 ### Voiture restée déverrouillée
 
 Pendant un trajet, le cache de MG répète souvent le relevé capté au démarrage : moteur allumé, voiture

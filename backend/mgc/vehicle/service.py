@@ -53,6 +53,9 @@ _FAILURES_BEFORE_ALERT = 4
 _STALLED_SECONDS = 900
 _DRIVING_INTERVAL = timedelta(minutes=5)
 _START_FOLLOW_UP = timedelta(minutes=20)
+# Lecture quotidienne restée sans réponse : nouveaux essais avant de reprendre le rythme normal.
+_WAKE_RETRIES = 2
+_WAKE_RETRY_DELAY = timedelta(hours=2)
 # MG répète le relevé du départ pendant tout le trajet. Au-delà, il a sans doute manqué l'arrêt.
 _LONGEST_DRIVE = timedelta(hours=4)
 _DOOR_FIELDS = ("door_driver", "door_passenger", "door_rear_left", "door_rear_right", "boot")
@@ -126,6 +129,7 @@ class VehicleService:
         self.vehicle_id: int | None = None
         self._refresh_task: asyncio.Task[None] | None = None
         self._last_wake_attempt: datetime | None = None
+        self._failed_wakes = 0
         self._last_refresh_request: datetime | None = None
         self._failures = 0
         self._error_reported = False
@@ -236,8 +240,9 @@ class VehicleService:
         async with self._sessions() as db:
             live = self._should_wake(await self.find_vehicle(db))
         if live:
-            self._last_wake_attempt = self._clock()
-        await self.sync(live=live, user_initiated=False)
+            await self._wake()
+        else:
+            await self.sync(live=False, user_initiated=False)
         await self._check_lock(just_tried=live)
         driving = await self._watch_vehicle() or self._started_recently()
         return min(interval, _DRIVING_INTERVAL) if driving else interval
@@ -250,11 +255,28 @@ class VehicleService:
         return voltage is None or voltage >= self._settings.saic_min_wake_voltage
 
     def _should_wake(self, vehicle: Vehicle | None) -> bool:
-        if vehicle is None or not self._may_wake(vehicle):
+        if vehicle is None or self._paused or not self._may_wake(vehicle):
             return False
-        stamps = [s for s in (vehicle.last_live_at, self._last_wake_attempt) if s is not None]
+        now = self._clock()
         interval = timedelta(hours=self._settings.saic_wake_hours)
-        return not stamps or self._clock() - max(stamps) >= interval
+        if vehicle.last_live_at is not None and now - vehicle.last_live_at < interval:
+            return False
+        if self._last_wake_attempt is None:
+            return True
+        retrying = 0 < self._failed_wakes <= _WAKE_RETRIES
+        delay = min(_WAKE_RETRY_DELAY, interval) if retrying else interval
+        return now - self._last_wake_attempt >= delay
+
+    async def _wake(self) -> None:
+        """Lecture directe quotidienne. Compte les essais restés sans réponse."""
+        before = self._last_wake_attempt, self._failed_wakes
+        self._last_wake_attempt = self._clock()
+        # `_store` remet ce compte à zéro si la voiture répond.
+        self._failed_wakes = 1 if self._failed_wakes > _WAKE_RETRIES else self._failed_wakes + 1
+        await self.sync(live=True, user_initiated=False)
+        if self._paused:
+            # L'application officielle tient la session : la voiture n'a pas été appelée.
+            self._last_wake_attempt, self._failed_wakes = before
 
     @property
     def _paused(self) -> bool:
@@ -308,6 +330,7 @@ class VehicleService:
             )
             if live:
                 vehicle.last_live_at = now
+                self._failed_wakes = 0
             await db.commit()
         return credible
 
