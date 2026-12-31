@@ -175,3 +175,43 @@ async def test_recorded_refuels_get_the_fuel_burnt(monkeypatch: pytest.MonkeyPat
         "De 72 % à 100 %, soit environ 12 L.",
         refuels["30 09:00:00"],
     ]
+
+
+# Durées bornées par des relevés faux (0015)
+
+
+async def test_two_durations_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    trips = [
+        (1661, 1663, "24 12:53:06", "24 13:27:06"),
+        (1663, 1670, "24 13:40:00", "24 13:52:00"),
+        (2060, 2075, "27 12:00:00", "27 12:29:00"),
+        (2075, 2093, "28 08:34:44", "28 10:52:44"),
+    ]
+
+    async def fill(db: AsyncConnection) -> None:
+        await add_vehicle(db)
+        for from_km, to_km, start, end in trips:
+            await _add(
+                db,
+                "trips",
+                vehicle_id=1,
+                started_at=at(start),
+                ended_at=at(end),
+                start_odometer_km=from_km,
+                end_odometer_km=to_km,
+                refuelled=False,
+                is_open=False,
+            )
+
+    query = (
+        "SELECT start_odometer_km, end_odometer_km, started_at, ended_at FROM trips"
+        " ORDER BY start_odometer_km"
+    )
+    async with upgraded(monkeypatch, "0015", fill) as engine:
+        found = await _rows(engine, query)
+    assert found == [
+        (1661, 1663, at("24 12:53:06"), at("24 12:59:04")),
+        (1663, 1670, at("24 13:40:00"), at("24 13:52:00")),
+        (2060, 2075, at("27 12:00:00"), at("27 12:29:00")),
+        (2075, 2093, at("28 09:59:47"), at("28 10:52:44")),
+    ]

@@ -98,13 +98,19 @@ revient.
 
 Un kilométrage qui recule, ou saute plus vite qu'une voiture ne roule, dénonce un relevé faux. Il est
 écarté en entier, car la jauge, les pneus et le verrouillage y sont faux aussi : il ne change pas
-l'affichage, ne déclenche aucune alerte et ne confirme aucune commande. Les sept relevés faux de
+l'affichage, ne déclenche aucune alerte et ne confirme aucune commande. Les huit relevés faux de
 décembre 2026 valaient 64 ou 128 fois le vrai kilométrage : MG décale le message, souvent au démarrage.
 
-Si trois relevés écartés concordent, à une heure d'intervalle au moins, c'est la référence qui était
-fausse : le dernier la remplace. Relire le même relevé ne compte pas. Pendant deux jours, un seul relevé
-conforme à l'ancienne référence suffit à y revenir. Les relevés faux acceptés entre-temps restent en
-base, marqués `discarded` et ignorés partout ; les trajets et les pleins qui en venaient sont supprimés.
+Quand ce kilométrage se décode exactement et donne une valeur plausible, le relevé est gardé, marqué
+`discarded`. Seuls sa date et son compteur servent, et seulement à borner un trajet : au kilométrage du
+départ, la voiture n'était pas encore partie ; à celui de l'arrivée, elle était déjà arrivée. Une borne qui
+donnerait plus de 150 km/h de moyenne est ignorée.
+
+Si trois relevés écartés, impossibles à décoder, concordent à une heure d'intervalle au moins, c'est la
+référence qui était fausse : le dernier la remplace. Relire le même relevé ne compte pas. Pendant deux
+jours, un seul relevé conforme à l'ancienne référence suffit à y revenir. Les relevés faux acceptés
+entre-temps restent en base, marqués `discarded` et ignorés partout ; les trajets et les pleins qui en
+venaient sont supprimés.
 
 ### Voiture restée déverrouillée
 

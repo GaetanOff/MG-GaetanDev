@@ -13,7 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mgc.history.models import Trip
 from mgc.history.stats import MAX_TRIP_MARGIN, FuelPoint, period_consumption
-from mgc.history.trips import MIN_MOVE_KM, START_TOLERANCE, Reading, refuelled_between, track
+from mgc.history.trips import (
+    MIN_MOVE_KM,
+    START_TOLERANCE,
+    Bounds,
+    Reading,
+    refuelled_between,
+    track,
+)
 from mgc.notifications.models import Event, EventType
 from mgc.vehicle.domain import ReadSource, VehicleStatus
 from mgc.vehicle.models import Snapshot, Vehicle
@@ -36,6 +43,8 @@ _CONFIRMATIONS = 3
 _CONFIRMATION_GAP = timedelta(hours=1)
 # Pendant ce délai, un relevé conforme à l'ancienne référence suffit à y revenir.
 _RETURN_WINDOW = timedelta(days=2)
+# MG décale parfois tout le message : son compteur vaut alors exactement 64 ou 128 fois le vrai.
+_SHIFTS = (64, 128)
 
 # Relevés qui donnent la consommation moyenne, pour estimer un plein.
 _AVERAGE_WINDOW = timedelta(days=30)
@@ -65,7 +74,9 @@ async def ingest(
         await _discard_since(db, vehicle, former.captured_at)
         last, trusted = former, True
         vehicle.former_snapshot_id = None
-    if status.odometer_km is None or not (trusted or _is_confirmed(vehicle, status)):
+    # Décodé, ce relevé confirme la référence : il ne compte pas contre elle.
+    shifted = last is not None and not trusted and _is_shifted(last, status)
+    if shifted or status.odometer_km is None or not (trusted or _is_confirmed(vehicle, status)):
         logger.warning(
             "odometer_implausible",
             extra={
@@ -74,6 +85,8 @@ async def ingest(
                 "captured_at": status.captured_at.isoformat(),
             },
         )
+        if shifted:
+            await _keep_shifted(db, vehicle, status, now)
         return False
     vehicle.suspect_odometer_km = vehicle.suspect_captured_at = None
     vehicle.suspect_readings = 0
@@ -86,17 +99,7 @@ async def ingest(
             return True
     known = status.known_values()
 
-    snapshot = Snapshot(
-        vehicle_id=vehicle.id,
-        source=status.source,
-        captured_at=status.captured_at,
-        last_seen_at=max(now, status.captured_at),
-        odometer_km=status.odometer_km,
-        fuel_pct=status.fuel_pct,
-        fuel_range_km=status.fuel_range_km,
-        journey_id=status.journey_id,
-        data=known,
-    )
+    snapshot = _to_snapshot(vehicle, status, now)
     # Le relevé est gardé tel que reçu, pour être reconnu s'il revient. L'état, lui, ne prend pas
     # une ancienne position pour celle de l'arrivée.
     news = {key: value for key, value in known.items() if key not in repeated}
@@ -116,6 +119,20 @@ async def ingest(
     db.add(snapshot)
     await db.flush()
     return True
+
+
+def _to_snapshot(vehicle: Vehicle, status: VehicleStatus, now: datetime) -> Snapshot:
+    return Snapshot(
+        vehicle_id=vehicle.id,
+        source=status.source,
+        captured_at=status.captured_at,
+        last_seen_at=max(now, status.captured_at),
+        odometer_km=status.odometer_km,
+        fuel_pct=status.fuel_pct,
+        fuel_range_km=status.fuel_range_km,
+        journey_id=status.journey_id,
+        data=status.known_values(),
+    )
 
 
 def _complete(live: Snapshot, cached: VehicleStatus) -> VehicleStatus:
@@ -165,6 +182,67 @@ def _is_reachable(from_km: float, since: datetime, status: VehicleStatus) -> boo
         return False
     hours = (status.captured_at - since).total_seconds() / 3600
     return 0 <= status.odometer_km - from_km <= _JUMP_MARGIN_KM + hours * _MAX_SPEED_KMH
+
+
+def _is_shifted(last: Snapshot, status: VehicleStatus) -> bool:
+    """Le kilométrage se décode-t-il exactement, d'une seule façon plausible ?"""
+    if status.odometer_km is None:
+        return False
+    tenths = round(status.odometer_km * 10)
+    decoded = [tenths // shift / 10 for shift in _SHIFTS if tenths % shift == 0]
+    return (
+        sum(_is_plausible(last, status.model_copy(update={"odometer_km": km})) for km in decoded)
+        == 1
+    )
+
+
+async def _keep_shifted(
+    db: AsyncSession, vehicle: Vehicle, status: VehicleStatus, now: datetime
+) -> None:
+    """Garde un relevé décalé, écarté partout : seuls sa date et son compteur serviront."""
+    known = await db.scalar(
+        select(Snapshot)
+        .where(
+            Snapshot.vehicle_id == vehicle.id,
+            Snapshot.captured_at == status.captured_at,
+            Snapshot.odometer_km == status.odometer_km,
+            Snapshot.discarded,
+        )
+        .limit(1)
+    )
+    if known is not None:
+        known.last_seen_at = now
+        return
+    snapshot = _to_snapshot(vehicle, status, now)
+    snapshot.discarded = True
+    db.add(snapshot)
+
+
+async def _bounds(
+    db: AsyncSession, vehicle: Vehicle, previous: Reading, current: Reading
+) -> Bounds:
+    """Ce que les relevés décalés reçus entre deux relevés justes disent du trajet."""
+    if current.odometer_km - previous.odometer_km < MIN_MOVE_KM:
+        return Bounds()
+    rows = (
+        await db.execute(
+            select(Snapshot.captured_at, Snapshot.odometer_km)
+            .where(
+                Snapshot.vehicle_id == vehicle.id,
+                Snapshot.captured_at > previous.captured_at,
+                Snapshot.captured_at < current.captured_at,
+                Snapshot.discarded,
+            )
+            .order_by(Snapshot.captured_at)
+        )
+    ).all()
+
+    def seen_at(km: float) -> list[datetime]:
+        shifted = {round(km * 10) * shift for shift in _SHIFTS}
+        return [at for at, odometer in rows if round(odometer * 10) in shifted]
+
+    still, arrived = seen_at(previous.odometer_km), seen_at(current.odometer_km)
+    return Bounds(still_at=still[-1] if still else None, arrived_at=arrived[0] if arrived else None)
 
 
 def _is_confirmed(vehicle: Vehicle, status: VehicleStatus) -> bool:
@@ -238,7 +316,8 @@ async def _derive_history(
     )
     open_trip = last_trip if last_trip is not None and last_trip.is_open else None
     starts = await _starts_since(db, vehicle, last_trip, current)
-    created = track(open_trip, previous, current, starts)
+    bounds = await _bounds(db, vehicle, previous, current)
+    created = track(open_trip, previous, current, starts, bounds)
     if created is not None:
         created.vehicle_id = vehicle.id
         db.add(created)
