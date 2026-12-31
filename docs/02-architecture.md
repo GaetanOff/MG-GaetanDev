@@ -96,6 +96,10 @@ confirmée**, et non fausse : après un aller-retour, elle peut être juste. Une
 lecture directe qui capte le GPS, lève le doute. Le relevé est gardé tel que reçu, pour être reconnu s'il
 revient.
 
+L'autonomie a le même défaut : MG tarde parfois à la recalculer, et donne à l'arrivée celle du départ. Si
+elle n'a pas changé après 5 km, l'accueil et Siri disent « d'autonomie avant le dernier trajet ». Elle n'est
+pas corrigée d'après la distance : le résultat serait parfois plus faux que la valeur de MG.
+
 Un kilométrage qui recule, ou saute plus vite qu'une voiture ne roule, dénonce un relevé faux. Il est
 écarté en entier, car la jauge, les pneus et le verrouillage y sont faux aussi : il ne change pas
 l'affichage, ne déclenche aucune alerte et ne confirme aucune commande. Les huit relevés faux de

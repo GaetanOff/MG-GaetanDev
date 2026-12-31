@@ -13,6 +13,7 @@ const vehicle: Vehicle = {
   doors_observed_at: null,
   locked_observed_at: null,
   position_unconfirmed: false,
+  range_outdated: false,
   commands: [],
 }
 let shown = vehicle

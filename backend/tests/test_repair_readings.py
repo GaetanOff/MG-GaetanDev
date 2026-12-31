@@ -215,3 +215,33 @@ async def test_two_durations_are_bounded(monkeypatch: pytest.MonkeyPatch) -> Non
         (2060, 2075, at("27 12:00:00"), at("27 12:29:00")),
         (2075, 2093, at("28 09:59:47"), at("28 10:52:44")),
     ]
+
+
+# Autonomie en retard (0016)
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        (
+            [("20 15:00:00", 1500, 420), ("20 15:30:00", 1503, 399), ("20 16:20:00", 1540, 399)],
+            1503,
+        ),
+        ([("20 15:30:00", 1503, 399), ("20 17:21:00", 1540, 340)], None),
+    ],
+    ids=["recopiée", "sans relevé"],
+)
+async def test_shown_range_gets_its_odometer(
+    monkeypatch: pytest.MonkeyPatch, rows: list[Any], expected: float | None
+) -> None:
+    async def fill(db: AsyncConnection) -> None:
+        await add_vehicle(db, {"fuel_range_km": {"v": 399, "at": at("20 16:20:00").isoformat()}})
+        for moment, km, autonomy in rows:
+            await add_snapshot(db, moment, km)
+            await db.execute(
+                text("UPDATE snapshots SET fuel_range_km = :km WHERE captured_at = :at"),
+                {"km": autonomy, "at": at(moment)},
+            )
+
+    async with upgraded(monkeypatch, "0016", fill) as engine:
+        assert await _rows(engine, "SELECT range_odometer_km FROM vehicles") == [(expected,)]

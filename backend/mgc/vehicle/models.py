@@ -35,6 +35,8 @@ class Vehicle(Base):
     captured_at: Mapped[datetime | None]
     # Kilométrage de la dernière position mesurée : au-delà, la voiture a roulé sans GPS.
     position_odometer_km: Mapped[float | None]
+    # Kilométrage auquel l'autonomie affichée a été donnée pour la première fois.
+    range_odometer_km: Mapped[float | None]
 
     last_attempt_at: Mapped[datetime | None]
     last_success_at: Mapped[datetime | None]

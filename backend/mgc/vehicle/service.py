@@ -41,6 +41,7 @@ from mgc.vehicle.state import (
     current_values,
     ingest,
     is_position_unconfirmed,
+    is_range_outdated,
     last_value,
     observed_at,
 )
@@ -92,6 +93,7 @@ class VehicleView(BaseModel):
     doors_observed_at: datetime | None
     locked_observed_at: datetime | None
     position_unconfirmed: bool
+    range_outdated: bool
     commands: list[CommandView]
 
 
@@ -540,6 +542,7 @@ class VehicleService:
             doors_observed_at=observed_at(vehicle, *_DOOR_FIELDS),
             locked_observed_at=observed_at(vehicle, "locked"),
             position_unconfirmed=is_position_unconfirmed(vehicle),
+            range_outdated=is_range_outdated(vehicle),
             commands=[
                 CommandView(type=command["type"], modes=command.get("modes"))
                 for command in vehicle.commands

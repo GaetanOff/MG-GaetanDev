@@ -36,7 +36,7 @@ from mgc.shortcuts.service import (
     new_token,
 )
 from mgc.vehicle.domain import CommandType
-from mgc.vehicle.state import current_values
+from mgc.vehicle.state import current_values, is_range_outdated
 
 MAX_KEYS = 10
 # Une commande complète, vérification comprise, tient dans ce délai. L'app Raccourcis attend une
@@ -175,7 +175,11 @@ async def read_status(auth: ShortcutAuth, services: AppServices, db: Db) -> str:
     vehicle = await services.vehicles.require_vehicle(db)
     now = utcnow()
     return describe_status(
-        current_values(vehicle, now), vehicle.captured_at, now, services.settings.tz
+        current_values(vehicle, now),
+        vehicle.captured_at,
+        now,
+        services.settings.tz,
+        range_outdated=is_range_outdated(vehicle),
     )
 
 

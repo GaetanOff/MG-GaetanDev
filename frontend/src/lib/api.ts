@@ -115,6 +115,8 @@ export interface Vehicle {
   locked_observed_at: string | null
   /** La voiture a roulé depuis, sans que le GPS donne une nouvelle position. */
   position_unconfirmed: boolean
+  /** L'autonomie n'a pas été recalculée depuis le dernier trajet. */
+  range_outdated: boolean
   commands: CommandCapability[]
 }
 

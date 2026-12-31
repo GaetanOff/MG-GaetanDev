@@ -6,12 +6,14 @@ const TICKS = 40
 
 interface RangeLineProps {
   rangeKm: number | undefined
+  /** MG donne encore l'autonomie d'avant le dernier trajet. */
+  outdated: boolean
   fuelPct: number | undefined
   tankL: number
 }
 
 /** La jauge est graduée comme un instrument : un trait tous les 2,5 %, plus haut à chaque quart. */
-export function RangeLine({ rangeKm, fuelPct, tankL }: RangeLineProps) {
+export function RangeLine({ rangeKm, outdated, fuelPct, tankL }: RangeLineProps) {
   const low = fuelPct !== undefined && fuelPct <= LOW_FUEL_PCT
   const reached = fuelPct === undefined ? -1 : Math.round((fuelPct / 100) * TICKS)
   return (
@@ -22,9 +24,11 @@ export function RangeLine({ rangeKm, fuelPct, tankL }: RangeLineProps) {
             {rangeKm === undefined ? '–' : formatInt(rangeKm)}
           </span>
           <span className="ml-2 text-lg text-muted">km</span>
-          <span className="mt-4 block text-sm text-muted">d'autonomie</span>
+          <span className="mt-4 block text-sm text-muted">
+            d'autonomie{outdated && ' avant le dernier trajet'}
+          </span>
         </p>
-        <p className="text-right">
+        <p className="shrink-0 text-right">
           <span className={clsx('display text-[1.75rem] leading-none', low && 'text-warn')}>
             {fuelPct === undefined ? '–' : fuelPct}
             <span className="ml-1 text-base text-muted">%</span>
